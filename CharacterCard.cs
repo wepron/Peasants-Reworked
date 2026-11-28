@@ -1,4 +1,5 @@
-﻿using TaleWorlds.CampaignSystem;
+﻿using System;
+using TaleWorlds.CampaignSystem;
 using TaleWorlds.CampaignSystem.Actions;
 using TaleWorlds.CampaignSystem.Party;
 using TaleWorlds.CampaignSystem.ViewModelCollection.Encyclopedia.Items;
@@ -16,6 +17,9 @@ namespace Peasants
         private CharacterViewModel _unitCharacter;
         private Hero _hero;
         private MBBindingList<EncyclopediaSkillVM> _skills;
+
+        private int _price;
+        private bool _isAffordable;
 
         public string Name
         {
@@ -65,6 +69,42 @@ namespace Peasants
             }
         }
 
+        [DataSourceProperty]
+        public int Price
+        {
+            get => _price;
+            set
+            {
+                if (value != _price)
+                {
+                    _price = value;
+                    OnPropertyChangedWithValue(value, "Price");
+                    OnPropertyChangedWithValue(PriceText, "PriceText");
+                }
+            }
+        }
+
+        [DataSourceProperty]
+        public string PriceText => "Price: " + _price + " denars";
+
+        [DataSourceProperty]
+        public bool IsAffordable
+        {
+            get => _isAffordable;
+            set
+            {
+                if (value != _isAffordable)
+                {
+                    _isAffordable = value;
+                    OnPropertyChangedWithValue(value, "IsAffordable");
+                    OnPropertyChangedWithValue(PriceColor, "PriceColor");
+                }
+            }
+        }
+
+        [DataSourceProperty]
+        public string PriceColor => _isAffordable ? "#FFFFFFFF" : "#FFFF4040";
+
         public CharacterCard(Hero hero)
         {
             _hero = hero;
@@ -85,42 +125,54 @@ namespace Peasants
 
             Skills = new MBBindingList<EncyclopediaSkillVM>();
 
-            if (_hero == null) return;
+            if (_hero != null)
+            {
+                try
+                {
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.OneHanded, _hero.GetSkillValue(DefaultSkills.OneHanded)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.TwoHanded, _hero.GetSkillValue(DefaultSkills.TwoHanded)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Polearm, _hero.GetSkillValue(DefaultSkills.Polearm)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Bow, _hero.GetSkillValue(DefaultSkills.Bow)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Crossbow, _hero.GetSkillValue(DefaultSkills.Crossbow)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Throwing, _hero.GetSkillValue(DefaultSkills.Throwing)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Athletics, _hero.GetSkillValue(DefaultSkills.Athletics)));
+                    Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Riding, _hero.GetSkillValue(DefaultSkills.Riding)));
+                }
+                catch (System.Exception ex)
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] Card skills error: " + ex.Message, Colors.Red));
+                }
+            }
 
+            // Цена считается один раз при создании карточки.
+            // CurrentBaseCost уже установлен в PeasantsBehavior.HirePeasant().
             try
             {
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.OneHanded, _hero.GetSkillValue(DefaultSkills.OneHanded)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.TwoHanded, _hero.GetSkillValue(DefaultSkills.TwoHanded)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Polearm, _hero.GetSkillValue(DefaultSkills.Polearm)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Bow, _hero.GetSkillValue(DefaultSkills.Bow)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Crossbow, _hero.GetSkillValue(DefaultSkills.Crossbow)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Throwing, _hero.GetSkillValue(DefaultSkills.Throwing)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Athletics, _hero.GetSkillValue(DefaultSkills.Athletics)));
-                Skills.Add(new EncyclopediaSkillVM(DefaultSkills.Riding, _hero.GetSkillValue(DefaultSkills.Riding)));
+                int baseCost = PeasantsBehavior.CurrentBaseCost;
+                int skillsCost = PeasantsBehavior.ComputeSkillsCost(_hero);
+                Price = baseCost + skillsCost;
+                IsAffordable = Hero.MainHero != null && Hero.MainHero.Gold >= Price;
             }
             catch (System.Exception ex)
             {
                 InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] Card skills error: " + ex.Message, Colors.Red));
+                    "[Peasants] Card price error: " + ex.Message, Colors.Red));
+                Price = 0;
+                IsAffordable = true;
             }
         }
 
-        // Помощник для логов, чтобы не спотыкаться о null-имена
         private static string Cn(Hero h) => h?.Clan?.Name?.ToString() ?? "NULL";
 
         public void Click()
         {
             try
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    $"[Peasants] BEFORE: {_hero.Name}, age={_hero.Age:F1}, clan={Cn(_hero)}, " +
-                    $"spouse={(_hero.Spouse == null ? "NULL" : _hero.Spouse.Name.ToString())}, " +
-                    $"occ={_hero.Occupation}, female={_hero.IsFemale}, CanMarry={_hero.CanMarry()}",
-                    Colors.Yellow));
-
                 if (PeasantsBehavior.selectedHero != null)
                 {
                     // ===================== БРАК =====================
+                    // Брак бесплатный, гейты и цена не применяются.
                     _hero.ChangeState(CharacterStates.Active);
                     _hero.SetNewOccupation(Occupation.Lord);
 
@@ -135,37 +187,13 @@ namespace Peasants
                         _hero.Clan = targetClan;
                     }
 
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        $"[Peasants] PRE-MARRIAGE CHECK: " +
-                        $"groom={PeasantsBehavior.selectedHero.Name} " +
-                        $"(occ={PeasantsBehavior.selectedHero.Occupation}, " +
-                        $"clan={Cn(PeasantsBehavior.selectedHero)}, " +
-                        $"female={PeasantsBehavior.selectedHero.IsFemale}, " +
-                        $"CanMarry={PeasantsBehavior.selectedHero.CanMarry()}) " +
-                        $"| bride={_hero.Name} " +
-                        $"(occ={_hero.Occupation}, clan={Cn(_hero)}, " +
-                        $"female={_hero.IsFemale}, CanMarry={_hero.CanMarry()})",
-                        Colors.Yellow));
-
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        $"[Peasants] Trying marriage: {PeasantsBehavior.selectedHero.Name} + {_hero.Name}",
-                        Colors.Yellow));
-
                     MarriageAction.Apply(PeasantsBehavior.selectedHero, _hero, true);
-
-                    string mySpouse = _hero.Spouse == null ? "NULL" : _hero.Spouse.Name.ToString();
-                    string groomSpouse = PeasantsBehavior.selectedHero.Spouse == null
-                        ? "NULL" : PeasantsBehavior.selectedHero.Spouse.Name.ToString();
-
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        $"[Peasants] AFTER-MARRIAGE: mySpouse={mySpouse}, groomSpouse={groomSpouse}",
-                        Colors.Yellow));
 
                     if (_hero.Spouse == null)
                     {
                         InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] MarriageAction.Apply() ничего не сделал. " +
-                            "У одного из участников CanMarry() == false — смотрите PRE-MARRIAGE CHECK выше.",
+                            "[Peasants] MarriageAction.Apply() did nothing. " +
+                            "One of the participants has CanMarry() == false.",
                             Colors.Red));
                     }
                     else
@@ -177,39 +205,33 @@ namespace Peasants
                 else
                 {
                     // =================== НАЁМ КОМПАНЬОНА ===================
-                    // Защитная проверка прямо перед наймом: если игрок каким-то
-                    // образом дошёл сюда, имея лимит компаньонов уже заполненным —
-                    // не нанимаем и корректно закрываем окно выбора.
-                    if (PeasantsBehavior.IsCompanionLimitReached())
+                    // Цена уже посчитана в конструкторе. Если денег не хватает —
+                    // не нанимаем, окно не закрываем, кандидатов не трогаем.
+                    if (!IsAffordable)
                     {
                         InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] Companion limit reached — hire cancelled. " +
-                            "(Защитная проверка в Click().)",
+                            "[Peasants] Not enough gold: need " + Price +
+                            ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
                             Colors.Red));
-
-                        PeasantsBehavior.CleanupUnusedCandidates(null);
-                        PeasantsBehavior.DeleteVMLayer();
                         return;
                     }
 
                     _hero.ChangeState(CharacterStates.Active);
                     _hero.SetNewOccupation(Occupation.Wanderer);
 
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        $"[Peasants] Hiring as companion: {_hero.Name}",
-                        Colors.Yellow));
+                    // Списываем стоимость найма (деньги уходят «в никуда»).
+                    if (Price > 0)
+                    {
+                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                    }
 
                     AddCompanionAction.Apply(Clan.PlayerClan, _hero);
-
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        $"[Peasants] AFTER-HIRE: occ={_hero.Occupation}, clan={Cn(_hero)}, " +
-                        $"isCompanion={_hero.CompanionOf != null}, " +
-                        $"totalCompanions={PeasantsBehavior.CountPlayerCompanions()}/" +
-                        $"{Clan.PlayerClan.CompanionLimit}",
-                        Colors.Yellow));
-
                     _hero.SetHasMet();
                     AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] Hired for " + Price + " denars.",
+                        Colors.Yellow));
                 }
 
                 PeasantsBehavior.CleanupUnusedCandidates(_hero);
@@ -221,8 +243,7 @@ namespace Peasants
                     "[Peasants] Click EXCEPTION: " + ex.Message + "\n" + ex.StackTrace,
                     Colors.Red));
 
-                // Не оставляем окно открытым, если что-то упало посреди обработки
-                try { PeasantsBehavior.DeleteVMLayer(); } catch { /* ignore */ }
+                try { PeasantsBehavior.DeleteVMLayer(); } catch { }
             }
         }
 

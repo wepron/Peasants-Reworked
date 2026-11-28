@@ -21,91 +21,606 @@ using CoreExtensions = TaleWorlds.Core.Extensions;
 
 namespace Peasants
 {
-    // =========================================================================
-    // PeasantsBehavior — основной CampaignBehavior мода Peasants.
-    // Адаптирован под Mount & Blade II Bannerlord 1.4.7.
-    // =========================================================================
     internal class PeasantsBehavior : CampaignBehaviorBase
     {
-        // ---------------------------------------------------------------------
-        // Статическое состояние UI-слоя
-        // ---------------------------------------------------------------------
         public static Hero selectedHero;
         private static GauntletLayer layer;
         private static GauntletMovieIdentifier gauntletMovie;
         private static CharacterSelectorVM characterSelectorVM;
 
-        // ---------------------------------------------------------------------
         // Список кандидатов, показанных в текущем окне выбора.
-        // Нужен, чтобы после выбора удалить неиспользованных героев.
-        // ---------------------------------------------------------------------
         public static List<Hero> CurrentCandidates = new List<Hero>();
 
+        // Базовая стоимость найма (нотабли + лорд, без навыков).
+        // Вычисляется в HirePeasant() и читается CharacterCard в конструкторе.
+        public static int CurrentBaseCost = 0;
+
         // ---------------------------------------------------------------------
-        // Лимит компаньонов.
-        //
-        // ВАЖНО: НЕ используем Clan.PlayerClan.Companions.Count — это
-        // кэшированный список, который на старте кампании (до открытия
-        // вкладки клана) остаётся пустым и позволяет нанимать бесконечно.
-        //
-        // Считаем напрямую по всем живым героям мира, у которых
-        // CompanionOf == PlayerClan. Это единственный источник, который
-        // обновляется сразу после AddCompanionAction.Apply.
+        // Отношения
         // ---------------------------------------------------------------------
-        public static int CountPlayerCompanions()
+        private static int GetRelationWithPlayer(Hero hero)
         {
             try
             {
-                Clan player = Clan.PlayerClan;
-                if (player == null) return 0;
+                if (hero == null || Hero.MainHero == null) return 0;
+                return CharacterRelationManager.GetHeroRelation(Hero.MainHero, hero);
+            }
+            catch { return 0; }
+        }
 
-                int count = 0;
+        // ---------------------------------------------------------------------
+        // Квалифицированные нотабли
+        // ---------------------------------------------------------------------
+        public static List<Hero> GetQualifiedNotables()
+        {
+            try
+            {
+                Settlement settlement = Settlement.CurrentSettlement;
+                if (settlement == null) return new List<Hero>();
 
-                if (Campaign.Current != null && Campaign.Current.AliveHeroes != null)
+                List<Hero> all = new List<Hero>();
+                if (settlement.Notables != null)
                 {
-                    foreach (Hero h in Campaign.Current.AliveHeroes)
+                    foreach (Hero n in settlement.Notables)
                     {
-                        try
+                        if (n != null && n.IsAlive) all.Add(n);
+                    }
+                }
+
+                PeasantsSettings settings = PeasantsSettings.Instance;
+
+                // Чекбокс выключен — возвращаем всех живых нотаблей, порог игнорируется.
+                if (settings == null || !settings.ConsiderNotableRelations) return all;
+
+                int threshold = settings.NotableRelationThreshold;
+                return all.Where(n => GetRelationWithPlayer(n) >= threshold).ToList();
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] GetQualifiedNotables error: " + ex.Message, Colors.Red));
+                return new List<Hero>();
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Лорд деревни (глава клана-владельца)
+        // ---------------------------------------------------------------------
+        public static Hero GetVillageLord()
+        {
+            try
+            {
+                Settlement settlement = Settlement.CurrentSettlement;
+                if (settlement == null) return null;
+
+                Clan owner = settlement.OwnerClan;
+                if (owner == null) return null;
+
+                Hero leader = owner.Leader;
+                if (leader == null || !leader.IsAlive) return null;
+
+                return leader;
+            }
+            catch { return null; }
+        }
+
+        // ---------------------------------------------------------------------
+        // Множитель выкупа по отношению
+        // ---------------------------------------------------------------------
+        public static int GetRansomMultiplier(int relation)
+        {
+            if (relation <= 25) return 8;
+            if (relation <= 50) return 4;
+            if (relation <= 75) return 2;
+            return 1;
+        }
+
+        // ---------------------------------------------------------------------
+        // Базовая стоимость: нотабли + лорд (без навыков)
+        // ---------------------------------------------------------------------
+        public static int ComputeBaseCost()
+        {
+            try
+            {
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                if (settings == null) return 0;
+
+                int baseCost = Math.Max(1, settings.BaseHireCost);
+                int total = 0;
+
+                if (settings.ConsiderNotableRelations)
+                {
+                    List<Hero> qualified = GetQualifiedNotables();
+                    foreach (Hero n in qualified)
+                    {
+                        int rel = GetRelationWithPlayer(n);
+                        total += baseCost * GetRansomMultiplier(rel);
+                    }
+                }
+
+                if (settings.ConsiderLordRelations)
+                {
+                    Hero lord = GetVillageLord();
+                    if (lord != null)
+                    {
+                        int rel = GetRelationWithPlayer(lord);
+                        if (rel >= settings.LordRelationThreshold)
                         {
-                            if (h == null) continue;
-                            if (!h.IsAlive) continue;
-                            if (h.CompanionOf == player) count++;
-                        }
-                        catch
-                        {
-                            // Пропускаем кривого героя, не валим весь подсчёт.
+                            total += baseCost * GetRansomMultiplier(rel);
                         }
                     }
                 }
 
-                return count;
+                return total;
             }
             catch (Exception ex)
             {
                 InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] CountPlayerCompanions error: " + ex.Message, Colors.Red));
+                    "[Peasants] ComputeBaseCost error: " + ex.Message, Colors.Red));
                 return 0;
             }
         }
 
-        public static bool IsCompanionLimitReached()
+        // ---------------------------------------------------------------------
+        // Стоимость навыков для конкретного кандидата
+        // ---------------------------------------------------------------------
+        public static int ComputeSkillsCost(Hero hero)
         {
             try
             {
-                Clan player = Clan.PlayerClan;
-                if (player == null) return false;
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                if (settings == null || !settings.PriceForSkills || hero == null) return 0;
 
-                int limit = player.CompanionLimit;
-                int current = CountPlayerCompanions();
+                int count = Math.Max(1, Math.Min(18, settings.BestSkillsToSum));
 
-                return current >= limit;
+                List<int> values = new List<int>
+                {
+                    hero.GetSkillValue(DefaultSkills.OneHanded),
+                    hero.GetSkillValue(DefaultSkills.TwoHanded),
+                    hero.GetSkillValue(DefaultSkills.Polearm),
+                    hero.GetSkillValue(DefaultSkills.Bow),
+                    hero.GetSkillValue(DefaultSkills.Crossbow),
+                    hero.GetSkillValue(DefaultSkills.Throwing),
+                    hero.GetSkillValue(DefaultSkills.Athletics),
+                    hero.GetSkillValue(DefaultSkills.Riding),
+                    hero.GetSkillValue(DefaultSkills.Crafting),
+                    hero.GetSkillValue(DefaultSkills.Scouting),
+                    hero.GetSkillValue(DefaultSkills.Tactics),
+                    hero.GetSkillValue(DefaultSkills.Roguery),
+                    hero.GetSkillValue(DefaultSkills.Charm),
+                    hero.GetSkillValue(DefaultSkills.Leadership),
+                    hero.GetSkillValue(DefaultSkills.Trade),
+                    hero.GetSkillValue(DefaultSkills.Steward),
+                    hero.GetSkillValue(DefaultSkills.Medicine),
+                    hero.GetSkillValue(DefaultSkills.Engineering)
+                };
+
+                values.Sort((a, b) => b.CompareTo(a));
+
+                int sum = 0;
+                for (int i = 0; i < count && i < values.Count; i++)
+                {
+                    sum += values[i];
+                }
+                return sum;
             }
             catch (Exception ex)
             {
                 InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] IsCompanionLimitReached error: " + ex.Message, Colors.Red));
+                    "[Peasants] ComputeSkillsCost error: " + ex.Message, Colors.Red));
+                return 0;
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Проверка, разрешён ли найм (гейты нотаблей и лорда)
+        // ---------------------------------------------------------------------
+        public static bool IsHireAllowed(out string reason)
+        {
+            reason = null;
+
+            try
+            {
+                if (Settlement.CurrentSettlement == null)
+                {
+                    reason = "Not in a settlement.";
+                    return false;
+                }
+
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                if (settings == null)
+                {
+                    reason = "Settings not loaded.";
+                    return false;
+                }
+
+                if (settings.ConsiderNotableRelations)
+                {
+                    List<Hero> qualified = GetQualifiedNotables();
+                    if (qualified.Count == 0)
+                    {
+                        reason = "No notables meet the relation threshold.";
+                        return false;
+                    }
+                }
+
+                if (settings.ConsiderLordRelations)
+                {
+                    Hero lord = GetVillageLord();
+                    if (lord == null)
+                    {
+                        reason = "Village lord not found.";
+                        return false;
+                    }
+
+                    int rel = GetRelationWithPlayer(lord);
+                    if (rel < settings.LordRelationThreshold)
+                    {
+                        reason = "Village lord relation too low.";
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+            catch (Exception ex)
+            {
+                reason = "Hire check error: " + ex.Message;
                 return false;
             }
+        }
+
+        // ---------------------------------------------------------------------
+        // Шанс волонтёра (0..100)
+        // ---------------------------------------------------------------------
+        private static int GetVolunteerChance()
+        {
+            try
+            {
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                if (settings == null || !settings.UseVolunteerProportion) return 0;
+                return Math.Max(0, Math.Min(100, settings.VolunteerProportion));
+            }
+            catch { return 0; }
+        }
+
+        // ---------------------------------------------------------------------
+        // Создание одного кандидата в компаньоны
+        // ---------------------------------------------------------------------
+        private Hero CreateHireCandidate(Hero notable, bool isFemale, int age)
+        {
+            try
+            {
+                bool useVolunteer = MBRandom.RandomInt(0, 100) < GetVolunteerChance();
+
+                if (useVolunteer && notable != null)
+                {
+                    List<CharacterObject> troops = new List<CharacterObject>();
+                    if (notable.VolunteerTypes != null)
+                    {
+                        foreach (CharacterObject t in notable.VolunteerTypes)
+                        {
+                            if (t != null && t.IsFemale == isFemale) troops.Add(t);
+                        }
+                    }
+
+                    if (troops.Count > 0)
+                    {
+                        CharacterObject troop = troops[MBRandom.RandomInt(troops.Count)];
+                        return CreateRecruit(troop, asCompanion: true, age: age);
+                    }
+                }
+
+                return CreatePeasant(isFemale, asCompanion: true, age: age);
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] CreateHireCandidate error: " + ex.Message, Colors.Red));
+                return null;
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Найм компаньона
+        // ---------------------------------------------------------------------
+        private void HirePeasant()
+        {
+            try
+            {
+                if (!IsHireAllowed(out string reason))
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] " + reason, Colors.Red));
+                    return;
+                }
+
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                if (settings == null) return;
+
+                List<Hero> qualified = GetQualifiedNotables();
+                if (qualified.Count == 0)
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] No qualified notables — cannot create candidates.", Colors.Red));
+                    return;
+                }
+
+                int totalCandidates = qualified.Count * 3;
+
+                // Распределение пола
+                PeasantGenderFilter genderFilter = settings.GenderFilter;
+                List<bool> genders = new List<bool>();
+
+                if (genderFilter == PeasantGenderFilter.Both)
+                {
+                    int men = totalCandidates / 2;
+                    int women = totalCandidates / 2;
+                    int extra = totalCandidates % 2;
+
+                    for (int i = 0; i < men; i++) genders.Add(false);
+                    for (int i = 0; i < women; i++) genders.Add(true);
+                    for (int i = 0; i < extra; i++) genders.Add(MBRandom.RandomInt(0, 2) == 0);
+                }
+                else if (genderFilter == PeasantGenderFilter.MenOnly)
+                {
+                    for (int i = 0; i < totalCandidates; i++) genders.Add(false);
+                }
+                else
+                {
+                    for (int i = 0; i < totalCandidates; i++) genders.Add(true);
+                }
+
+                // Перемешиваем, чтобы пол не был привязан к порядку нотаблей
+                genders = genders.OrderBy(x => MBRandom.RandomInt()).ToList();
+
+                List<Hero> candidates = new List<Hero>();
+                int index = 0;
+
+                foreach (Hero notable in qualified)
+                {
+                    for (int k = 0; k < 3; k++)
+                    {
+                        try
+                        {
+                            bool isFemale = genders[index++];
+                            int age = PickCandidateAge(asCompanion: true);
+                            Hero candidate = CreateHireCandidate(notable, isFemale, age);
+                            if (candidate != null) candidates.Add(candidate);
+                        }
+                        catch (Exception ex)
+                        {
+                            InformationManager.DisplayMessage(new InformationMessage(
+                                "[Peasants] Candidate creation error: " + ex.Message, Colors.Red));
+                        }
+                    }
+                }
+
+                if (candidates.Count == 0)
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] No candidates could be created.", Colors.Red));
+                    return;
+                }
+
+                CurrentBaseCost = ComputeBaseCost();
+                CurrentCandidates = candidates;
+                CreateVMLayer(candidates);
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] HirePeasant error: " + ex.Message, Colors.Red));
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Возраст кандидата
+        // ---------------------------------------------------------------------
+        private static int PickCandidateAge(bool asCompanion)
+        {
+            int min, max;
+
+            try
+            {
+                PeasantsSettings s = PeasantsSettings.Instance;
+
+                if (asCompanion)
+                {
+                    min = s != null ? s.CompanionMinAge : 22;
+                    max = s != null ? s.CompanionMaxAge : 60;
+                }
+                else
+                {
+                    min = s != null ? s.BrideMinAge : 18;
+                    max = s != null ? s.BrideMaxAge : 22;
+                }
+            }
+            catch
+            {
+                if (asCompanion) { min = 22; max = 60; }
+                else { min = 18; max = 22; }
+            }
+
+            if (min < 18) min = 18;
+            if (max > 100) max = 100;
+            if (max < min) max = min;
+
+            // Верхняя граница эксклюзивна, поэтому +1
+            return MBRandom.RandomInt(min, max + 1);
+        }
+
+        // ---------------------------------------------------------------------
+        // Принудительная установка возраста
+        // ---------------------------------------------------------------------
+        private static void ForceSetAge(Hero hero, int years)
+        {
+            if (hero == null) return;
+
+            try
+            {
+                if (hero.HeroState != CharacterStates.Active)
+                {
+                    hero.ChangeState(CharacterStates.Active);
+                }
+
+                hero.SetBirthDay(CampaignTime.YearsFromNow(-years));
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] ForceSetAge error: " + ex.Message, Colors.Red));
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Уникальная внешность
+        // ---------------------------------------------------------------------
+        private static void ApplyRandomAppearance(Hero hero, CharacterObject template, bool isFemale)
+        {
+            if (hero == null || template == null) return;
+
+            try
+            {
+                BodyProperties min = template.GetBodyPropertiesMin(returnBaseValue: true);
+                BodyProperties max = template.GetBodyPropertiesMax(returnBaseValue: true);
+
+                var range = template.BodyPropertyRange;
+                string hairTags = range?.HairTags ?? "";
+                string beardTags = isFemale ? "" : (range?.BeardTags ?? "");
+                string tattooTags = range?.TattooTags ?? "";
+
+                BodyProperties random = FaceGen.GetRandomBodyProperties(
+                    template.Race,
+                    isFemale,
+                    min,
+                    max,
+                    0,
+                    MBRandom.RandomInt(),
+                    hairTags,
+                    beardTags,
+                    tattooTags,
+                    0.5f);
+
+                int hair = -1;
+                int beard = -1;
+
+                try
+                {
+                    var bpModel = Campaign.Current?.Models?.BodyPropertiesModel;
+                    if (bpModel != null)
+                    {
+                        CultureObject culture = template.Culture;
+                        int gender = isFemale ? 1 : 0;
+
+                        int[] hairArr = bpModel.GetHairIndicesForCulture(
+                            template.Race, gender, template.Age, culture);
+                        if (hairArr != null && hairArr.Length > 0)
+                        {
+                            hair = hairArr[MBRandom.RandomInt(hairArr.Length)];
+                        }
+
+                        if (!isFemale)
+                        {
+                            int[] beardArr = bpModel.GetBeardIndicesForCulture(
+                                template.Race, gender, template.Age, culture);
+                            if (beardArr != null && beardArr.Length > 0)
+                            {
+                                beard = beardArr[MBRandom.RandomInt(beardArr.Length)];
+                            }
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] Random hair/beard error: " + ex.Message, Colors.Red));
+                }
+
+                if (hair > -1 || beard > -1)
+                {
+                    FaceGen.SetHair(ref random, hair, beard, -1);
+                }
+
+                hero.StaticBodyProperties = random.StaticProperties;
+
+                float minWeight = MathF.Min(min.Weight, max.Weight);
+                float maxWeight = MathF.Max(min.Weight, max.Weight);
+                float minBuild = MathF.Min(min.Build, max.Build);
+                float maxBuild = MathF.Max(min.Build, max.Build);
+
+                hero.Weight = MBRandom.RandomFloatRanged(minWeight, maxWeight);
+                hero.Build = MBRandom.RandomFloatRanged(minBuild, maxBuild);
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] ApplyRandomAppearance error: " + ex.Message, Colors.Red));
+            }
+        }
+
+        // ---------------------------------------------------------------------
+        // Создание крестьянина
+        // ---------------------------------------------------------------------
+        private Hero CreatePeasant(bool isFemale, bool asCompanion, int age)
+        {
+            CharacterObject template = isFemale
+                ? Settlement.CurrentSettlement.Culture.Townswoman
+                : Settlement.CurrentSettlement.Culture.Townsman;
+
+            Hero newHero = HeroCreator.CreateSpecialHero(
+                template,
+                Settlement.CurrentSettlement,
+                null,
+                null,
+                age);
+
+            ForceSetAge(newHero, age);
+            ApplyRandomAppearance(newHero, template, isFemale);
+
+            List<Equipment> equipments = template.BattleEquipments?.ToList() ?? new List<Equipment>();
+            if (equipments.Count > 0)
+            {
+                newHero.CharacterObject.Equipment.FillFrom(
+                    CoreExtensions.GetRandomElement<Equipment>(equipments), true);
+            }
+
+            if (asCompanion)
+            {
+                newHero.SetNewOccupation(Occupation.Wanderer);
+            }
+
+            return newHero;
+        }
+
+        // ---------------------------------------------------------------------
+        // Создание героя по шаблону (волонтёр)
+        // ---------------------------------------------------------------------
+        private Hero CreateRecruit(CharacterObject template, bool asCompanion, int age)
+        {
+            Hero newHero = HeroCreator.CreateSpecialHero(
+                template,
+                Settlement.CurrentSettlement,
+                null,
+                null,
+                age);
+
+            ForceSetAge(newHero, age);
+            ApplyRandomAppearance(newHero, template, template.IsFemale);
+
+            List<Equipment> equipments = template.BattleEquipments?.ToList() ?? new List<Equipment>();
+            if (equipments.Count > 0)
+            {
+                newHero.CharacterObject.Equipment.FillFrom(
+                    CoreExtensions.GetRandomElement<Equipment>(equipments), true);
+            }
+
+            if (asCompanion)
+            {
+                newHero.SetNewOccupation(Occupation.Wanderer);
+            }
+
+            return newHero;
         }
 
         // ---------------------------------------------------------------------
@@ -117,7 +632,6 @@ namespace Peasants
             {
                 if (layer != null) return;
 
-                // 1.4.7: порядок аргументов — (string name, int order, bool ...)
                 layer = new GauntletLayer("GauntletLayer", 1000, false);
 
                 if (characterSelectorVM == null)
@@ -127,7 +641,6 @@ namespace Peasants
 
                 characterSelectorVM.RefreshValues();
 
-                // 1.4.7: LoadMovie возвращает GauntletMovieIdentifier
                 gauntletMovie = layer.LoadMovie("CharacterSelector", characterSelectorVM);
 
                 layer.InputRestrictions.SetInputRestrictions(true, InputUsageMask.All);
@@ -139,9 +652,7 @@ namespace Peasants
             {
                 InformationManager.DisplayMessage(new InformationMessage(
                     "[Peasants] CreateVMLayer error: " + ex.Message, Colors.Red));
-
-                // Не оставляем слой висеть в полусобранном состоянии
-                try { DeleteVMLayer(); } catch { /* ignore */ }
+                try { DeleteVMLayer(); } catch { }
             }
         }
 
@@ -179,8 +690,7 @@ namespace Peasants
         }
 
         // ---------------------------------------------------------------------
-        // Удаление неиспользованных кандидатов.
-        // chosen == null — "закрытие без выбора", удаляем всех.
+        // Удаление неиспользованных кандидатов
         // ---------------------------------------------------------------------
         public static void CleanupUnusedCandidates(Hero chosen)
         {
@@ -195,8 +705,6 @@ namespace Peasants
 
                     try
                     {
-                        // ApplyByRemove убирает героя из мира без "настоящей" смерти
-                        // и без уведомления игроку.
                         KillCharacterAction.ApplyByRemove(c, false);
                     }
                     catch (Exception ex)
@@ -236,7 +744,6 @@ namespace Peasants
         {
             try
             {
-                // --- "Arrange a marriage" ---
                 campaignGameStarter.AddGameMenuOption(
                     "village",
                     "marry_peasant",
@@ -251,9 +758,6 @@ namespace Peasants
                     args => { ShowFamilyList(); },
                     false, 1, false, null);
 
-                // --- "Recruit a companion" ---
-                // Видимость через IsCompanionLimitReached() — не через
-                // Clan.PlayerClan.Companions, у которого кэш протухает.
                 campaignGameStarter.AddGameMenuOption(
                     "village",
                     "recruit_peasant",
@@ -263,7 +767,9 @@ namespace Peasants
                         args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
                         args.IsEnabled = true;
                         args.Tooltip = new TextObject("Hire a peasant Companion", null);
-                        return !IsCompanionLimitReached();
+
+                        // Видимость через IsHireAllowed — учитывает и нотаблей, и лорда.
+                        return IsHireAllowed(out _);
                     },
                     args => { HirePeasant(); },
                     false, 1, false, null);
@@ -276,7 +782,7 @@ namespace Peasants
         }
 
         // ---------------------------------------------------------------------
-        // Шаг 1: выбор члена клана, которого хотим женить
+        // Шаг 1: выбор члена клана для брака
         // ---------------------------------------------------------------------
         private void ShowFamilyList()
         {
@@ -366,7 +872,9 @@ namespace Peasants
         }
 
         // ---------------------------------------------------------------------
-        // Шаг 2: генерируем 10 кандидатов и открываем VM-слой
+        // Шаг 2: генерация кандидатов для брака
+        // Gender Filter, Notable/Lord гейты и цена здесь НЕ применяются.
+        // Volunteer Proportion применяется.
         // ---------------------------------------------------------------------
         private void Part2(Hero hero)
         {
@@ -410,10 +918,9 @@ namespace Peasants
                 {
                     try
                     {
-                        // Возраст ролится ОТДЕЛЬНО для каждого кандидата.
                         int age = PickCandidateAge(asCompanion: false);
 
-                        bool tryRecruit = MBRandom.RandomInt(0, 100) > 75 && troops.Count > 0;
+                        bool tryRecruit = MBRandom.RandomInt(0, 100) < GetVolunteerChance() && troops.Count > 0;
 
                         if (tryRecruit)
                         {
@@ -446,398 +953,6 @@ namespace Peasants
             {
                 InformationManager.DisplayMessage(new InformationMessage(
                     "[Peasants] Part2 error: " + ex.Message, Colors.Red));
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Возраст одного кандидата.
-        //
-        // asCompanion == true  → берём диапазон из группы Companions.
-        // asCompanion == false → берём диапазон из группы Brides.
-        //
-        // Если Min > Max (игрок случайно так выставил) — Max подтягивается
-        // к Min, чтобы MBRandom.RandomInt() не получал пустой интервал.
-        // ---------------------------------------------------------------------
-        private static int PickCandidateAge(bool asCompanion)
-        {
-            int min, max;
-
-            try
-            {
-                PeasantsSettings s = PeasantsSettings.Instance;
-
-                if (asCompanion)
-                {
-                    min = s != null ? s.CompanionMinAge : 22;
-                    max = s != null ? s.CompanionMaxAge : 60;
-                }
-                else
-                {
-                    min = s != null ? s.BrideMinAge : 18;
-                    max = s != null ? s.BrideMaxAge : 22;
-                }
-            }
-            catch
-            {
-                if (asCompanion) { min = 22; max = 60; }
-                else { min = 18; max = 22; }
-            }
-
-            if (min < 18) min = 18;
-            if (max > 100) max = 100;
-            if (max < min) max = min;
-
-            // MBRandom.RandomInt(min, max) — верхняя граница эксклюзивна,
-            // поэтому +1, чтобы MaxAge мог реально выпасть.
-            return MBRandom.RandomInt(min, max + 1);
-        }
-
-        // =====================================================================
-        // ПРИНУДИТЕЛЬНАЯ УСТАНОВКА ВОЗРАСТА
-        //
-        // Используем ПУБЛИЧНЫЙ Hero.SetBirthDay(CampaignTime), а НЕ рефлексию.
-        //
-        // Почему так:
-        //   Hero.SetBirthDay внутри делает:
-        //       _birthDay = birthday;
-        //       _defaultAge = birthday.IsNow ? 0.001f : _birthDay.ElapsedYearsUntilNow;
-        //
-        //   А свойство Age в 1.4.7 работает так:
-        //       if (CampaignOptions.IsLifeDeathCycleDisabled) return _defaultAge;
-        //       if (IsAlive) return _birthDay.ElapsedYearsUntilNow;
-        //
-        //   То есть, если игрок ВЫКЛЮЧИЛ старение (IsLifeDeathCycleDisabled == true),
-        //   Age берётся из _defaultAge. Если бы мы писали в _birthDay через
-        //   рефлексию, _defaultAge остался бы 65 (дефолт шаблона Townsman),
-        //   и все кандидаты выглядели бы 65-летними.
-        //
-        //   SetBirthDay обновляет ОБА поля сразу — поэтому корректно работает
-        //   при любом значении IsLifeDeathCycleDisabled.
-        //
-        // Формула:
-        //   CampaignTime.YearsFromNow(-years) = точка ровно на `years` лет НАЗАД
-        //   от текущего момента. НЕ путать с CampaignTime.Years(years), который
-        //   даёт "years лет от старта кампании" — именно из-за этой путаницы
-        //   возраст раньше уезжал на "+30 лет".
-        // =====================================================================
-        private static void ForceSetAge(Hero hero, int years)
-        {
-            if (hero == null) return;
-
-            try
-            {
-                // Гарантируем, что герой активен: движок не перезаписывает
-                // BirthDay / DefaultAge у активного героя.
-                if (hero.HeroState != CharacterStates.Active)
-                {
-                    hero.ChangeState(CharacterStates.Active);
-                }
-
-                // Публичный метод. Обновляет и _birthDay, и _defaultAge.
-                hero.SetBirthDay(CampaignTime.YearsFromNow(-years));
-            }
-            catch (Exception ex)
-            {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] ForceSetAge error: " + ex.Message, Colors.Red));
-            }
-        }
-
-        // =====================================================================
-        // УНИКАЛЬНАЯ ВНЕШНОСТЬ
-        //
-        // Раньше все кандидаты из одного шаблона (Townsman/Townswoman) выглядели
-        // одинаково — HeroCreator.CreateSpecialHero копирует BodyProperties
-        // из шаблона, и без дополнительной рандомизации лица у всех были
-        // "одно лицо".
-        //
-        // Что делает метод:
-        //   1. Берёт min/max BodyProperties ИЗ ШАБЛОНА (не из newHero!).
-        //      returnBaseValue: true ОБЯЗАТЕЛЕН: без него для героя
-        //      CharacterObject.GetBodyPropertiesMin() возвращает
-        //      HeroObject.BodyProperties (замкнутый круг).
-        //   2. Генерит уникальное лицо через FaceGen.GetRandomBodyProperties
-        //      с уникальным seed на каждого кандидата.
-        //   3. Дополнительно рандомит причёску и бороду по культурному пулу
-        //      через BodyPropertiesModel.GetHairIndicesForCulture /
-        //      GetBeardIndicesForCulture — ровно так движок делает
-        //      для детей в DefaultHeroCreationModel.GetStaticBodyProperties.
-        //   4. Применяет результат к Hero НАПРЯМУЮ через
-        //      StaticBodyProperties/Weight/Build.
-        //      CharacterObject.UpdatePlayerCharacterBodyProperties для NPC —
-        //      no-op (внутри "if (IsPlayerCharacter && IsHero)").
-        //
-        // variationAmount = 0.5f — золотая середина между "похожие" (0f)
-        // и "уродцы" (1f). Если после теста лица слишком похожи — поднять
-        // до 0.75f/1f. Если странные — снизить до 0.35f/0f.
-        // =====================================================================
-        private static void ApplyRandomAppearance(Hero hero, CharacterObject template, bool isFemale)
-        {
-            if (hero == null || template == null) return;
-
-            try
-            {
-                // 1. Границы шаблона. returnBaseValue: true — КРИТИЧНО.
-                BodyProperties min = template.GetBodyPropertiesMin(returnBaseValue: true);
-                BodyProperties max = template.GetBodyPropertiesMax(returnBaseValue: true);
-
-                // 2. Теги. У женщин бороду не просим.
-                var range = template.BodyPropertyRange;
-                string hairTags = range?.HairTags ?? "";
-                string beardTags = isFemale ? "" : (range?.BeardTags ?? "");
-                string tattooTags = range?.TattooTags ?? "";
-
-                // 3. Генерим уникальное лицо.
-                BodyProperties random = FaceGen.GetRandomBodyProperties(
-                    template.Race,
-                    isFemale,
-                    min,
-                    max,
-                    0,                          // hairCoverType
-                    MBRandom.RandomInt(),       // уникальный seed на каждого
-                    hairTags,
-                    beardTags,
-                    tattooTags,
-                    0.5f);                      // variationAmount — золотая середина
-
-                // 4. Дополнительно рандомим причёску и бороду по культуре.
-                //    Идея взята из DefaultHeroCreationModel.GetStaticBodyProperties:
-                //    когда у шаблона пустые hair/beard-теги, движок берёт
-                //    индексы из Campaign.Current.Models.BodyPropertiesModel
-                //    по расе/полу/возрасту/культуре.
-                //
-                //    Мы делаем это ВСЕГДА, даже если теги заданы — иначе
-                //    набор причёсок у Townsman/Townswoman слишком узкий
-                //    и все кандидаты выглядят как братья-близнецы.
-                int hair = -1;
-                int beard = -1;
-
-                try
-                {
-                    var bpModel = Campaign.Current?.Models?.BodyPropertiesModel;
-                    if (bpModel != null)
-                    {
-                        CultureObject culture = template.Culture;
-                        int gender = isFemale ? 1 : 0;
-
-                        int[] hairArr = bpModel.GetHairIndicesForCulture(
-                            template.Race, gender, template.Age, culture);
-                        if (hairArr != null && hairArr.Length > 0)
-                        {
-                            hair = hairArr[MBRandom.RandomInt(hairArr.Length)];
-                        }
-
-                        if (!isFemale)
-                        {
-                            int[] beardArr = bpModel.GetBeardIndicesForCulture(
-                                template.Race, gender, template.Age, culture);
-                            if (beardArr != null && beardArr.Length > 0)
-                            {
-                                beard = beardArr[MBRandom.RandomInt(beardArr.Length)];
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Random hair/beard error: " + ex.Message, Colors.Red));
-                }
-
-                // 5. Применяем причёску/бороду к телу.
-                //    tattoo = -1 — не трогаем, оставляем как дал GetRandomBodyProperties.
-                if (hair > -1 || beard > -1)
-                {
-                    FaceGen.SetHair(ref random, hair, beard, -1);
-                }
-
-                // 6. Применяем статику напрямую через Hero.
-                hero.StaticBodyProperties = random.StaticProperties;
-
-                // 7. Weight/Build — отдельно, как делает движок
-                //    (см. CharacterHelper.GetDynamicBodyPropertiesBetweenMinMaxRange).
-                //    min/max на случай, если в шаблоне они перепутаны.
-                float minWeight = MathF.Min(min.Weight, max.Weight);
-                float maxWeight = MathF.Max(min.Weight, max.Weight);
-                float minBuild = MathF.Min(min.Build, max.Build);
-                float maxBuild = MathF.Max(min.Build, max.Build);
-
-                hero.Weight = MBRandom.RandomFloatRanged(minWeight, maxWeight);
-                hero.Build = MBRandom.RandomFloatRanged(minBuild, maxBuild);
-            }
-            catch (Exception ex)
-            {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] ApplyRandomAppearance error: " + ex.Message, Colors.Red));
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // Создание "чистого" крестьянина (низкоуровневый герой)
-        // ---------------------------------------------------------------------
-        private Hero CreatePeasant(bool isFemale, bool asCompanion, int age)
-        {
-            CharacterObject template = isFemale
-                ? Settlement.CurrentSettlement.Culture.Townswoman
-                : Settlement.CurrentSettlement.Culture.Townsman;
-
-            Hero newHero = HeroCreator.CreateSpecialHero(
-                template,
-                Settlement.CurrentSettlement,
-                null,
-                null,
-                age);
-
-            // Порядок важен: активируем и ставим BirthDay/DefaultAge.
-            // ForceSetAge сам делает ChangeState(Active), если ещё не активен.
-            ForceSetAge(newHero, age);
-
-            // Уникальная внешность. Передаём ИМЕННО template — если передать
-            // newHero.CharacterObject, GetBodyPropertiesMin() без returnBaseValue
-            // вернёт HeroObject.BodyProperties.
-            ApplyRandomAppearance(newHero, template, isFemale);
-
-            // BattleEquipments может быть null у некоторых шаблонов
-            List<Equipment> equipments = template.BattleEquipments?.ToList() ?? new List<Equipment>();
-            if (equipments.Count > 0)
-            {
-                newHero.CharacterObject.Equipment.FillFrom(
-                    CoreExtensions.GetRandomElement<Equipment>(equipments), true);
-            }
-
-            if (asCompanion)
-            {
-                newHero.SetNewOccupation(Occupation.Wanderer);
-            }
-
-            return newHero;
-        }
-
-        // ---------------------------------------------------------------------
-        // Создание героя по шаблону (например, из добровольцев)
-        // ---------------------------------------------------------------------
-        private Hero CreateRecruit(CharacterObject template, bool asCompanion, int age)
-        {
-            Hero newHero = HeroCreator.CreateSpecialHero(
-                template,
-                Settlement.CurrentSettlement,
-                null,
-                null,
-                age);
-
-            // Порядок важен: активируем и ставим BirthDay/DefaultAge.
-            ForceSetAge(newHero, age);
-
-            // Уникальная внешность. Пол берём из шаблона.
-            ApplyRandomAppearance(newHero, template, template.IsFemale);
-
-            List<Equipment> equipments = template.BattleEquipments?.ToList() ?? new List<Equipment>();
-            if (equipments.Count > 0)
-            {
-                newHero.CharacterObject.Equipment.FillFrom(
-                    CoreExtensions.GetRandomElement<Equipment>(equipments), true);
-            }
-
-            if (asCompanion)
-            {
-                newHero.SetNewOccupation(Occupation.Wanderer);
-            }
-
-            return newHero;
-        }
-
-        // ---------------------------------------------------------------------
-        // Найм компаньона
-        // ---------------------------------------------------------------------
-        private void HirePeasant()
-        {
-            try
-            {
-                if (Settlement.CurrentSettlement == null)
-                {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Not in a settlement — cannot hire.",
-                        Colors.Red));
-                    return;
-                }
-
-                // Защитная проверка перед открытием окна выбора.
-                // Меню деревни могло быть отрисовано до того, как игрок
-                // нанял предыдущего компаньона, поэтому здесь проверяем ещё раз.
-                if (IsCompanionLimitReached())
-                {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Companion limit reached — cannot hire more.",
-                        Colors.Red));
-                    return;
-                }
-
-                selectedHero = null;
-
-                List<Hero> candidates = new List<Hero>();
-                List<CharacterObject> troops = new List<CharacterObject>();
-
-                try
-                {
-                    foreach (Hero notable in Settlement.CurrentSettlement.Notables)
-                    {
-                        if (notable == null) continue;
-
-                        foreach (CharacterObject troop in notable.VolunteerTypes)
-                        {
-                            if (troop != null)
-                            {
-                                troops.Add(troop);
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Gathering troops error: " + ex.Message, Colors.Red));
-                }
-
-                for (int i = 0; i < 10; i++)
-                {
-                    try
-                    {
-                        // Возраст ролится ОТДЕЛЬНО для каждого кандидата.
-                        int age = PickCandidateAge(asCompanion: true);
-
-                        bool tryRecruit = MBRandom.RandomInt(0, 100) > 75 && troops.Count > 0;
-
-                        if (tryRecruit)
-                        {
-                            CharacterObject troop = CoreExtensions.GetRandomElement<CharacterObject>(troops);
-                            candidates.Add(CreateRecruit(troop, asCompanion: true, age: age));
-                        }
-                        else
-                        {
-                            candidates.Add(CreatePeasant(MBRandom.RandomInt(0, 100) > 50, asCompanion: true, age: age));
-                        }
-                    }
-                    catch (Exception ex)
-                    {
-                        InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] Candidate creation error: " + ex.Message, Colors.Red));
-                    }
-                }
-
-                if (candidates.Count == 0)
-                {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] No candidates could be created.", Colors.Red));
-                    return;
-                }
-
-                CurrentCandidates = candidates;
-                CreateVMLayer(candidates);
-            }
-            catch (Exception ex)
-            {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] HirePeasant error: " + ex.Message, Colors.Red));
             }
         }
     }

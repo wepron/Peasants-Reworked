@@ -1,99 +1,20 @@
 ﻿using MCM.Abstractions.Attributes;
 using MCM.Abstractions.Attributes.v2;
 using MCM.Abstractions.Base.Global;
+using MCM.Common;
 
 namespace Peasants
 {
-    // Пол кандидатов при найме компаньонов.
-    // На брак НЕ влияет — там пол всегда противоположен полу члена клана.
-    public enum PeasantGenderFilter
-    {
-        Both = 0,
-        MenOnly = 1,
-        WomenOnly = 2
-    }
-
     public class PeasantsSettings : AttributeGlobalSettings<PeasantsSettings>
     {
         public override string Id => "PeasantsSettings";
         public override string DisplayName => "Peasants for 1.4.7";
         public override string FormatType => "json";
 
-        // ===================== Companions =====================
-        private int _companionMinAge = 22;
-
-        [SettingPropertyGroup("Companions", GroupOrder = 0)]
-        [SettingPropertyInteger("Minimum Companion Age", 18, 100, Order = 0,
-            RequireRestart = false,
-            HintText = "Minimum age for hireable peasant companions. Default 22.")]
-        public int CompanionMinAge
-        {
-            get
-            {
-                try
-                {
-                    if (_companionMinAge < 18) return 18;
-                    if (_companionMinAge > 100) return 100;
-                    return _companionMinAge;
-                }
-                catch { return 22; }
-            }
-            set
-            {
-                try
-                {
-                    int v = value;
-                    if (v < 18) v = 18;
-                    if (v > 100) v = 100;
-                    if (_companionMinAge != v)
-                    {
-                        _companionMinAge = v;
-                        OnPropertyChanged(nameof(CompanionMinAge));
-                    }
-                }
-                catch { }
-            }
-        }
-
-        private int _companionMaxAge = 60;
-
-        [SettingPropertyGroup("Companions", GroupOrder = 0)]
-        [SettingPropertyInteger("Maximum Companion Age", 18, 100, Order = 1,
-            RequireRestart = false,
-            HintText = "Maximum age for hireable peasant companions. Default 60.")]
-        public int CompanionMaxAge
-        {
-            get
-            {
-                try
-                {
-                    if (_companionMaxAge < 18) return 18;
-                    if (_companionMaxAge > 100) return 100;
-                    return _companionMaxAge;
-                }
-                catch { return 60; }
-            }
-            set
-            {
-                try
-                {
-                    int v = value;
-                    if (v < 18) v = 18;
-                    if (v > 100) v = 100;
-                    if (_companionMaxAge != v)
-                    {
-                        _companionMaxAge = v;
-                        OnPropertyChanged(nameof(CompanionMaxAge));
-                    }
-                }
-                catch { }
-            }
-        }
-
-        // ===================== Brides =====================
+        // ===================== Brides (Group 0) =====================
         private int _brideMinAge = 18;
 
-        [SettingPropertyGroup("Brides", GroupOrder = 1)]
+        [SettingPropertyGroup("Brides", GroupOrder = 0)]
         [SettingPropertyInteger("Minimum Bride Age", 18, 100, Order = 0,
             RequireRestart = false,
             HintText = "Minimum age for marriage candidates. Default 18.")]
@@ -128,7 +49,7 @@ namespace Peasants
 
         private int _brideMaxAge = 22;
 
-        [SettingPropertyGroup("Brides", GroupOrder = 1)]
+        [SettingPropertyGroup("Brides", GroupOrder = 0)]
         [SettingPropertyInteger("Maximum Bride Age", 18, 100, Order = 1,
             RequireRestart = false,
             HintText = "Maximum age for marriage candidates. Default 22.")]
@@ -161,19 +82,19 @@ namespace Peasants
             }
         }
 
-        // ===================== Companion Generation =====================
-        private PeasantGenderFilter _genderFilter = PeasantGenderFilter.Both;
+        // ===================== Gender Filter (Group 1) =====================
+        private Dropdown<string> _genderFilter = new Dropdown<string>(new[] { "Both", "Men Only", "Women Only" }, 0);
 
-        [SettingPropertyGroup("Companion Generation", GroupOrder = 2)]
+        [SettingPropertyGroup("Gender Filter", GroupOrder = 1)]
         [SettingPropertyDropdown("Gender Filter", Order = 0,
             RequireRestart = false,
             HintText = "Gender of hireable companions. Does not affect marriage.")]
-        public PeasantGenderFilter GenderFilter
+        public Dropdown<string> GenderFilter
         {
             get
             {
                 try { return _genderFilter; }
-                catch { return PeasantGenderFilter.Both; }
+                catch { return new Dropdown<string>(new[] { "Both", "Men Only", "Women Only" }, 0); }
             }
             set
             {
@@ -189,10 +110,82 @@ namespace Peasants
             }
         }
 
+        // ===================== Companions (Group 2) =====================
+        private int _companionMinAge = 22;
+
+        [SettingPropertyGroup("Companions", GroupOrder = 2)]
+        [SettingPropertyInteger("Minimum Companion Age", 18, 100, Order = 0,
+            RequireRestart = false,
+            HintText = "Minimum age for hireable peasant companions. Default 22.")]
+        public int CompanionMinAge
+        {
+            get
+            {
+                try
+                {
+                    if (_companionMinAge < 18) return 18;
+                    if (_companionMinAge > 100) return 100;
+                    return _companionMinAge;
+                }
+                catch { return 22; }
+            }
+            set
+            {
+                try
+                {
+                    int v = value;
+                    if (v < 18) v = 18;
+                    if (v > 100) v = 100;
+                    if (_companionMinAge != v)
+                    {
+                        _companionMinAge = v;
+                        OnPropertyChanged(nameof(CompanionMinAge));
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private int _companionMaxAge = 60;
+
+        [SettingPropertyGroup("Companions", GroupOrder = 2)]
+        [SettingPropertyInteger("Maximum Companion Age", 18, 100, Order = 1,
+            RequireRestart = false,
+            HintText = "Maximum age for hireable peasant companions. Default 60.")]
+        public int CompanionMaxAge
+        {
+            get
+            {
+                try
+                {
+                    if (_companionMaxAge < 18) return 18;
+                    if (_companionMaxAge > 100) return 100;
+                    return _companionMaxAge;
+                }
+                catch { return 60; }
+            }
+            set
+            {
+                try
+                {
+                    int v = value;
+                    if (v < 18) v = 18;
+                    if (v > 100) v = 100;
+                    if (_companionMaxAge != v)
+                    {
+                        _companionMaxAge = v;
+                        OnPropertyChanged(nameof(CompanionMaxAge));
+                    }
+                }
+                catch { }
+            }
+        }
+
+        // ===================== Companion Generation (Group 3) =====================
         private bool _useVolunteerProportion = true;
 
-        [SettingPropertyGroup("Companion Generation", GroupOrder = 2)]
-        [SettingPropertyBool("Use Volunteer Proportion", Order = 1,
+        [SettingPropertyGroup("Companion Generation", GroupOrder = 3)]
+        [SettingPropertyBool("Use Volunteer Proportion", Order = 0,
             RequireRestart = false,
             HintText = "If enabled, the slider below controls the chance that a candidate is a volunteer instead of a peasant.")]
         public bool UseVolunteerProportion
@@ -218,8 +211,8 @@ namespace Peasants
 
         private int _volunteerProportion = 75;
 
-        [SettingPropertyGroup("Companion Generation", GroupOrder = 2)]
-        [SettingPropertyInteger("Volunteer Proportion", 0, 100, Order = 2,
+        [SettingPropertyGroup("Companion Generation", GroupOrder = 3)]
+        [SettingPropertyInteger("Volunteer Proportion", 0, 100, Order = 1,
             RequireRestart = false,
             HintText = "0 = all peasants, 50 = 50/50, 100 = all volunteers. Default 75. Affects both hiring and marriage.")]
         public int VolunteerProportion
@@ -251,10 +244,10 @@ namespace Peasants
             }
         }
 
-        // ===================== Notables =====================
+        // ===================== Notables (Group 4) =====================
         private bool _considerNotableRelations = true;
 
-        [SettingPropertyGroup("Notables", GroupOrder = 3)]
+        [SettingPropertyGroup("Notables", GroupOrder = 4)]
         [SettingPropertyBool("Consider Notable Relations", Order = 0,
             RequireRestart = false,
             HintText = "If enabled, only notables whose relation with the player meets the threshold can provide candidates and contribute to the price.")]
@@ -281,7 +274,7 @@ namespace Peasants
 
         private int _notableRelationThreshold = 25;
 
-        [SettingPropertyGroup("Notables", GroupOrder = 3)]
+        [SettingPropertyGroup("Notables", GroupOrder = 4)]
         [SettingPropertyInteger("Notable Relation Threshold", 0, 100, Order = 1,
             RequireRestart = false,
             HintText = "Minimum relation with a notable required to hire. Default 25.")]
@@ -314,10 +307,10 @@ namespace Peasants
             }
         }
 
-        // ===================== Lords =====================
+        // ===================== Lords (Group 5) =====================
         private bool _considerLordRelations = true;
 
-        [SettingPropertyGroup("Lords", GroupOrder = 4)]
+        [SettingPropertyGroup("Lords", GroupOrder = 5)]
         [SettingPropertyBool("Consider Lord Relations", Order = 0,
             RequireRestart = false,
             HintText = "If enabled, the village owner's relation with the player must meet the threshold, and the lord contributes to the price.")]
@@ -344,7 +337,7 @@ namespace Peasants
 
         private int _lordRelationThreshold = 25;
 
-        [SettingPropertyGroup("Lords", GroupOrder = 4)]
+        [SettingPropertyGroup("Lords", GroupOrder = 5)]
         [SettingPropertyInteger("Lord Relation Threshold", 0, 100, Order = 1,
             RequireRestart = false,
             HintText = "Minimum relation with the village lord required to hire. Default 25.")]
@@ -377,10 +370,10 @@ namespace Peasants
             }
         }
 
-        // ===================== Hire Cost =====================
+        // ===================== Hire Cost (Group 6) =====================
         private int _baseHireCost = 1000;
 
-        [SettingPropertyGroup("Hire Cost", GroupOrder = 5)]
+        [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
         [SettingPropertyInteger("Base Hire Cost", 100, 10000, Order = 0,
             RequireRestart = false,
             HintText = "Base cost of hiring a companion. Actual cost depends on relations and skills. Default 1000.")]
@@ -415,7 +408,7 @@ namespace Peasants
 
         private bool _priceForSkills = false;
 
-        [SettingPropertyGroup("Hire Cost", GroupOrder = 5)]
+        [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
         [SettingPropertyBool("Price for Skills", Order = 1,
             RequireRestart = false,
             HintText = "If enabled, the sum of the candidate's best skills is added to the hire price.")]
@@ -442,7 +435,7 @@ namespace Peasants
 
         private int _bestSkillsToSum = 6;
 
-        [SettingPropertyGroup("Hire Cost", GroupOrder = 5)]
+        [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
         [SettingPropertyInteger("Best Skills To Sum", 1, 18, Order = 2,
             RequireRestart = false,
             HintText = "How many of the candidate's best skills are summed for the skill price. Default 6.")]

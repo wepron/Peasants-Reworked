@@ -14,9 +14,8 @@ using TaleWorlds.Library;
 using TaleWorlds.Localization;
 using TaleWorlds.ScreenSystem;
 using static TaleWorlds.CampaignSystem.Hero;
+using MCM.Common;
 
-// Псевдоним, чтобы убрать неоднозначность между TaleWorlds.Core.Extensions
-// и TaleWorlds.Engine.GauntletUI.Extensions
 using CoreExtensions = TaleWorlds.Core.Extensions;
 
 namespace Peasants
@@ -28,16 +27,9 @@ namespace Peasants
         private static GauntletMovieIdentifier gauntletMovie;
         private static CharacterSelectorVM characterSelectorVM;
 
-        // Список кандидатов, показанных в текущем окне выбора.
         public static List<Hero> CurrentCandidates = new List<Hero>();
-
-        // Базовая стоимость найма (нотабли + лорд, без навыков).
-        // Вычисляется в HirePeasant() и читается CharacterCard в конструкторе.
         public static int CurrentBaseCost = 0;
 
-        // ---------------------------------------------------------------------
-        // Отношения
-        // ---------------------------------------------------------------------
         private static int GetRelationWithPlayer(Hero hero)
         {
             try
@@ -48,9 +40,6 @@ namespace Peasants
             catch { return 0; }
         }
 
-        // ---------------------------------------------------------------------
-        // Квалифицированные нотабли
-        // ---------------------------------------------------------------------
         public static List<Hero> GetQualifiedNotables()
         {
             try
@@ -68,8 +57,6 @@ namespace Peasants
                 }
 
                 PeasantsSettings settings = PeasantsSettings.Instance;
-
-                // Чекбокс выключен — возвращаем всех живых нотаблей, порог игнорируется.
                 if (settings == null || !settings.ConsiderNotableRelations) return all;
 
                 int threshold = settings.NotableRelationThreshold;
@@ -83,9 +70,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Лорд деревни (глава клана-владельца)
-        // ---------------------------------------------------------------------
         public static Hero GetVillageLord()
         {
             try
@@ -104,9 +88,6 @@ namespace Peasants
             catch { return null; }
         }
 
-        // ---------------------------------------------------------------------
-        // Множитель выкупа по отношению
-        // ---------------------------------------------------------------------
         public static int GetRansomMultiplier(int relation)
         {
             if (relation <= 25) return 8;
@@ -115,9 +96,6 @@ namespace Peasants
             return 1;
         }
 
-        // ---------------------------------------------------------------------
-        // Базовая стоимость: нотабли + лорд (без навыков)
-        // ---------------------------------------------------------------------
         public static int ComputeBaseCost()
         {
             try
@@ -161,9 +139,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Стоимость навыков для конкретного кандидата
-        // ---------------------------------------------------------------------
         public static int ComputeSkillsCost(Hero hero)
         {
             try
@@ -212,9 +187,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Проверка, разрешён ли найм (гейты нотаблей и лорда)
-        // ---------------------------------------------------------------------
         public static bool IsHireAllowed(out string reason)
         {
             reason = null;
@@ -270,9 +242,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Шанс волонтёра (0..100)
-        // ---------------------------------------------------------------------
         private static int GetVolunteerChance()
         {
             try
@@ -284,9 +253,6 @@ namespace Peasants
             catch { return 0; }
         }
 
-        // ---------------------------------------------------------------------
-        // Создание одного кандидата в компаньоны
-        // ---------------------------------------------------------------------
         private Hero CreateHireCandidate(Hero notable, bool isFemale, int age)
         {
             try
@@ -321,9 +287,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Найм компаньона
-        // ---------------------------------------------------------------------
         private void HirePeasant()
         {
             try
@@ -348,11 +311,12 @@ namespace Peasants
 
                 int totalCandidates = qualified.Count * 3;
 
-                // Распределение пола
-                PeasantGenderFilter genderFilter = settings.GenderFilter;
+                // GenderFilter: Dropdown<string>
+                // 0 = Both, 1 = Men Only, 2 = Women Only
+                int genderFilterIndex = settings.GenderFilter.SelectedIndex;
                 List<bool> genders = new List<bool>();
 
-                if (genderFilter == PeasantGenderFilter.Both)
+                if (genderFilterIndex == 0) // Both
                 {
                     int men = totalCandidates / 2;
                     int women = totalCandidates / 2;
@@ -362,16 +326,15 @@ namespace Peasants
                     for (int i = 0; i < women; i++) genders.Add(true);
                     for (int i = 0; i < extra; i++) genders.Add(MBRandom.RandomInt(0, 2) == 0);
                 }
-                else if (genderFilter == PeasantGenderFilter.MenOnly)
+                else if (genderFilterIndex == 1) // Men Only
                 {
                     for (int i = 0; i < totalCandidates; i++) genders.Add(false);
                 }
-                else
+                else // Women Only
                 {
                     for (int i = 0; i < totalCandidates; i++) genders.Add(true);
                 }
 
-                // Перемешиваем, чтобы пол не был привязан к порядку нотаблей
                 genders = genders.OrderBy(x => MBRandom.RandomInt()).ToList();
 
                 List<Hero> candidates = new List<Hero>();
@@ -414,9 +377,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Возраст кандидата
-        // ---------------------------------------------------------------------
         private static int PickCandidateAge(bool asCompanion)
         {
             int min, max;
@@ -446,13 +406,9 @@ namespace Peasants
             if (max > 100) max = 100;
             if (max < min) max = min;
 
-            // Верхняя граница эксклюзивна, поэтому +1
             return MBRandom.RandomInt(min, max + 1);
         }
 
-        // ---------------------------------------------------------------------
-        // Принудительная установка возраста
-        // ---------------------------------------------------------------------
         private static void ForceSetAge(Hero hero, int years)
         {
             if (hero == null) return;
@@ -473,9 +429,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Уникальная внешность
-        // ---------------------------------------------------------------------
         private static void ApplyRandomAppearance(Hero hero, CharacterObject template, bool isFemale)
         {
             if (hero == null || template == null) return;
@@ -559,9 +512,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Создание крестьянина
-        // ---------------------------------------------------------------------
         private Hero CreatePeasant(bool isFemale, bool asCompanion, int age)
         {
             CharacterObject template = isFemale
@@ -593,9 +543,6 @@ namespace Peasants
             return newHero;
         }
 
-        // ---------------------------------------------------------------------
-        // Создание героя по шаблону (волонтёр)
-        // ---------------------------------------------------------------------
         private Hero CreateRecruit(CharacterObject template, bool asCompanion, int age)
         {
             Hero newHero = HeroCreator.CreateSpecialHero(
@@ -623,9 +570,6 @@ namespace Peasants
             return newHero;
         }
 
-        // ---------------------------------------------------------------------
-        // UI: создание и удаление Gauntlet-слоя
-        // ---------------------------------------------------------------------
         public static void CreateVMLayer(List<Hero> heroes)
         {
             try
@@ -689,9 +633,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Удаление неиспользованных кандидатов
-        // ---------------------------------------------------------------------
         public static void CleanupUnusedCandidates(Hero chosen)
         {
             try
@@ -725,9 +666,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // CampaignBehaviorBase
-        // ---------------------------------------------------------------------
         public override void RegisterEvents()
         {
             CampaignEvents.OnSessionLaunchedEvent.AddNonSerializedListener(this, AddMenuItems);
@@ -737,9 +675,6 @@ namespace Peasants
         {
         }
 
-        // ---------------------------------------------------------------------
-        // Пункты меню в деревне
-        // ---------------------------------------------------------------------
         private void AddMenuItems(CampaignGameStarter campaignGameStarter)
         {
             try
@@ -768,7 +703,6 @@ namespace Peasants
                         args.IsEnabled = true;
                         args.Tooltip = new TextObject("Hire a peasant Companion", null);
 
-                        // Видимость через IsHireAllowed — учитывает и нотаблей, и лорда.
                         return IsHireAllowed(out _);
                     },
                     args => { HirePeasant(); },
@@ -781,9 +715,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Шаг 1: выбор члена клана для брака
-        // ---------------------------------------------------------------------
         private void ShowFamilyList()
         {
             try
@@ -871,11 +802,6 @@ namespace Peasants
             }
         }
 
-        // ---------------------------------------------------------------------
-        // Шаг 2: генерация кандидатов для брака
-        // Gender Filter, Notable/Lord гейты и цена здесь НЕ применяются.
-        // Volunteer Proportion применяется.
-        // ---------------------------------------------------------------------
         private void Part2(Hero hero)
         {
             try

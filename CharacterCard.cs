@@ -168,45 +168,9 @@ namespace Peasants
         public void Click()
         {
             try
-            {
+            {   // ===================== БРАК =====================
                 if (PeasantsBehavior.selectedHero != null)
                 {
-                    // ===================== БРАК =====================
-                    // Брак бесплатный, гейты и цена не применяются.
-                    _hero.ChangeState(CharacterStates.Active);
-                    _hero.SetNewOccupation(Occupation.Lord);
-
-                    if (PeasantsBehavior.selectedHero.Clan == null)
-                    {
-                        PeasantsBehavior.selectedHero.Clan = Hero.MainHero.Clan;
-                    }
-
-                    Clan targetClan = PeasantsBehavior.selectedHero.Clan ?? Hero.MainHero.Clan;
-                    if (_hero.Clan != targetClan)
-                    {
-                        _hero.Clan = targetClan;
-                    }
-
-                    MarriageAction.Apply(PeasantsBehavior.selectedHero, _hero, true);
-
-                    if (_hero.Spouse == null)
-                    {
-                        InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] MarriageAction.Apply() did nothing. " +
-                            "One of the participants has CanMarry() == false.",
-                            Colors.Red));
-                    }
-                    else
-                    {
-                        _hero.SetHasMet();
-                        AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
-                    }
-                }
-                else
-                {
-                    // =================== НАЁМ КОМПАНЬОНА ===================
-                    // Цена уже посчитана в конструкторе. Если денег не хватает —
-                    // не нанимаем, окно не закрываем, кандидатов не трогаем.
                     if (!IsAffordable)
                     {
                         InformationManager.DisplayMessage(new InformationMessage(
@@ -215,23 +179,92 @@ namespace Peasants
                             Colors.Red));
                         return;
                     }
-
-                    _hero.ChangeState(CharacterStates.Active);
-                    _hero.SetNewOccupation(Occupation.Wanderer);
-
-                    // Списываем стоимость найма (деньги уходят «в никуда»).
-                    if (Price > 0)
+                    else
                     {
-                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                        if (Price > 0)
+                        {
+                            GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                        }
+
+                       
+
+                        _hero.ChangeState(CharacterStates.Active);
+                        _hero.SetNewOccupation(Occupation.Lord);
+
+                        if (PeasantsBehavior.selectedHero.Clan == null)
+                        {
+                            PeasantsBehavior.selectedHero.Clan = Hero.MainHero.Clan;
+                        }
+
+                        Clan targetClan = PeasantsBehavior.selectedHero.Clan ?? Hero.MainHero.Clan;
+                        if (_hero.Clan != targetClan)
+                        {
+                            _hero.Clan = targetClan;
+                        }
+
+                        MarriageAction.Apply(PeasantsBehavior.selectedHero, _hero, true);
+
+                        if (_hero.Spouse != null)
+                        {
+                            _hero.SetHasMet();
+                            AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+                        }
+                        else
+                        {
+                            InformationManager.DisplayMessage(new InformationMessage(
+                            "[Peasants] MarriageAction.Apply() did nothing. " +
+                            "One of the participants has CanMarry() == false.",
+                            Colors.Red));
+                        }
                     }
+                    PeasantsBehavior.selectedHero = null;
+                }
+                else
+                {
+                    // =================== НАЁМ КОМПАНЬОНА ===================
+                    if (PeasantsBehavior.IsCompanionLimitReached())
+                    {
+                        InformationManager.DisplayMessage(new InformationMessage(
+                            "[Peasants] Companion limit reached — hire cancelled. " +
+                            "(Защитная проверка в Click().)",
+                            Colors.Red));
 
-                    AddCompanionAction.Apply(Clan.PlayerClan, _hero);
-                    _hero.SetHasMet();
-                    AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+                        PeasantsBehavior.CleanupUnusedCandidates(null);
+                        PeasantsBehavior.DeleteVMLayer();
+                        return;
+                    }
+                    else
+                    {
+                        // Цена уже посчитана в конструкторе. Если денег не хватает —
+                        // не нанимаем, окно не закрываем, кандидатов не трогаем.
+                        if (!IsAffordable)
+                        {
+                            InformationManager.DisplayMessage(new InformationMessage(
+                                "[Peasants] Not enough gold: need " + Price +
+                                ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
+                                Colors.Red));
+                            return;
+                        }
+                        else
+                        {
+                            _hero.ChangeState(CharacterStates.Active);
+                            _hero.SetNewOccupation(Occupation.Wanderer);
 
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Hired for " + Price + " denars.",
-                        Colors.Yellow));
+                            // Списываем стоимость найма (деньги уходят «в никуда»).
+                            if (Price > 0)
+                            {
+                                GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                            }
+
+                            AddCompanionAction.Apply(Clan.PlayerClan, _hero);
+                            _hero.SetHasMet();
+                            AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+
+                            InformationManager.DisplayMessage(new InformationMessage(
+                                "[Peasants] Hired for " + Price + " denars.",
+                                Colors.Yellow));
+                        }
+                    }
                 }
 
                 PeasantsBehavior.CleanupUnusedCandidates(_hero);

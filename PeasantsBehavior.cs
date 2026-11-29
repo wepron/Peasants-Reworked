@@ -147,28 +147,29 @@ namespace Peasants
                 if (settings == null || !settings.PriceForSkills || hero == null) return 0;
 
                 int count = Math.Max(1, Math.Min(18, settings.BestSkillsToSum));
+                int multiplier = Math.Max(1, Math.Min(100, settings.SkillMultiplier));
 
                 List<int> values = new List<int>
-                {
-                    hero.GetSkillValue(DefaultSkills.OneHanded),
-                    hero.GetSkillValue(DefaultSkills.TwoHanded),
-                    hero.GetSkillValue(DefaultSkills.Polearm),
-                    hero.GetSkillValue(DefaultSkills.Bow),
-                    hero.GetSkillValue(DefaultSkills.Crossbow),
-                    hero.GetSkillValue(DefaultSkills.Throwing),
-                    hero.GetSkillValue(DefaultSkills.Athletics),
-                    hero.GetSkillValue(DefaultSkills.Riding),
-                    hero.GetSkillValue(DefaultSkills.Crafting),
-                    hero.GetSkillValue(DefaultSkills.Scouting),
-                    hero.GetSkillValue(DefaultSkills.Tactics),
-                    hero.GetSkillValue(DefaultSkills.Roguery),
-                    hero.GetSkillValue(DefaultSkills.Charm),
-                    hero.GetSkillValue(DefaultSkills.Leadership),
-                    hero.GetSkillValue(DefaultSkills.Trade),
-                    hero.GetSkillValue(DefaultSkills.Steward),
-                    hero.GetSkillValue(DefaultSkills.Medicine),
-                    hero.GetSkillValue(DefaultSkills.Engineering)
-                };
+        {
+            hero.GetSkillValue(DefaultSkills.OneHanded),
+            hero.GetSkillValue(DefaultSkills.TwoHanded),
+            hero.GetSkillValue(DefaultSkills.Polearm),
+            hero.GetSkillValue(DefaultSkills.Bow),
+            hero.GetSkillValue(DefaultSkills.Crossbow),
+            hero.GetSkillValue(DefaultSkills.Throwing),
+            hero.GetSkillValue(DefaultSkills.Athletics),
+            hero.GetSkillValue(DefaultSkills.Riding),
+            hero.GetSkillValue(DefaultSkills.Crafting),
+            hero.GetSkillValue(DefaultSkills.Scouting),
+            hero.GetSkillValue(DefaultSkills.Tactics),
+            hero.GetSkillValue(DefaultSkills.Roguery),
+            hero.GetSkillValue(DefaultSkills.Charm),
+            hero.GetSkillValue(DefaultSkills.Leadership),
+            hero.GetSkillValue(DefaultSkills.Trade),
+            hero.GetSkillValue(DefaultSkills.Steward),
+            hero.GetSkillValue(DefaultSkills.Medicine),
+            hero.GetSkillValue(DefaultSkills.Engineering)
+        };
 
                 values.Sort((a, b) => b.CompareTo(a));
 
@@ -177,7 +178,9 @@ namespace Peasants
                 {
                     sum += values[i];
                 }
-                return sum;
+
+                // Применяем множитель к сумме навыков
+                return sum * multiplier;
             }
             catch (Exception ex)
             {
@@ -186,6 +189,7 @@ namespace Peasants
                 return 0;
             }
         }
+
 
         public static bool IsHireAllowed(out string reason)
         {
@@ -291,6 +295,14 @@ namespace Peasants
         {
             try
             {
+                if (IsCompanionLimitReached())
+                {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] Companion limit reached — cannot hire more.",
+                        Colors.Red));
+                    return;
+                }
+
                 if (!IsHireAllowed(out string reason))
                 {
                     InformationManager.DisplayMessage(new InformationMessage(
@@ -688,7 +700,7 @@ namespace Peasants
                         args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
                         args.IsEnabled = true;
                         args.Tooltip = new TextObject("Marry a family member to a local peasant", null);
-                        return true;
+                        return IsHireAllowed(out _);
                     },
                     args => { ShowFamilyList(); },
                     false, 1, false, null);
@@ -881,5 +893,61 @@ namespace Peasants
                     "[Peasants] Part2 error: " + ex.Message, Colors.Red));
             }
         }
+        public static bool IsCompanionLimitReached()
+        {
+            try
+            {
+                Clan player = Clan.PlayerClan;
+                if (player == null) return false;
+
+                int limit = player.CompanionLimit;
+                int current = CountPlayerCompanions();
+
+                return current >= limit;
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] IsCompanionLimitReached error: " + ex.Message, Colors.Red));
+                return false;
+            }
+        }
+
+        public static int CountPlayerCompanions()
+        {
+            try
+            {
+                Clan player = Clan.PlayerClan;
+                if (player == null) return 0;
+
+                int count = 0;
+
+                if (Campaign.Current != null && Campaign.Current.AliveHeroes != null)
+                {
+                    foreach (Hero h in Campaign.Current.AliveHeroes)
+                    {
+                        try
+                        {
+                            if (h == null) continue;
+                            if (!h.IsAlive) continue;
+                            if (h.CompanionOf == player) count++;
+                        }
+                        catch
+                        {
+                            // Пропускаем кривого героя, не валим весь подсчёт.
+                        }
+                    }
+                }
+
+                return count;
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] CountPlayerCompanions error: " + ex.Message, Colors.Red));
+                return 0;
+            }
+        }
+
     }
 }

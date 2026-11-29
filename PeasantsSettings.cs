@@ -371,12 +371,12 @@ namespace Peasants
         }
 
         // ===================== Hire Cost (Group 6) =====================
-        private int _baseHireCost = 1000;
+        private int _baseHireCost = 10;
 
         [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
-        [SettingPropertyInteger("Base Hire Cost", 100, 10000, Order = 0,
+        [SettingPropertyInteger("Base Hire Cost", 10, 10000, Order = 0,
             RequireRestart = false,
-            HintText = "Base cost of hiring a companion. Actual cost depends on relations and skills. Default 1000.")]
+            HintText = "Base cost of hiring a companion. Actual cost depends on relations and skills. Default 10.")]
         public int BaseHireCost
         {
             get
@@ -387,7 +387,7 @@ namespace Peasants
                     if (_baseHireCost > 10000) return 10000;
                     return _baseHireCost;
                 }
-                catch { return 1000; }
+                catch { return 10; }
             }
             set
             {
@@ -433,12 +433,47 @@ namespace Peasants
             }
         }
 
-        private int _bestSkillsToSum = 6;
+        private int _skillMultiplier = 2;
 
         [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
-        [SettingPropertyInteger("Best Skills To Sum", 1, 18, Order = 2,
+        [SettingPropertyInteger("Skill Price Multiplier", 1, 100, Order = 2,
             RequireRestart = false,
-            HintText = "How many of the candidate's best skills are summed for the skill price. Default 6.")]
+            HintText = "Multiplier for skill-based price calculation. Default 2.")]
+        public int SkillMultiplier
+        {
+            get
+            {
+                try
+                {
+                    if (_skillMultiplier < 1) return 1;
+                    if (_skillMultiplier > 100) return 100;
+                    return _skillMultiplier;
+                }
+                catch { return 10; }
+            }
+            set
+            {
+                try
+                {
+                    int v = value;
+                    if (v < 1) v = 1;
+                    if (v > 100) v = 100;
+                    if (_skillMultiplier != v)
+                    {
+                        _skillMultiplier = v;
+                        OnPropertyChanged(nameof(SkillMultiplier));
+                    }
+                }
+                catch { }
+            }
+        }
+
+        private int _bestSkillsToSum = 8;
+
+        [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
+        [SettingPropertyInteger("Best Skills To Sum", 1, 18, Order = 3,
+            RequireRestart = false,
+            HintText = "How many of the candidate's best skills are summed for the skill price. Default 8.")]
         public int BestSkillsToSum
         {
             get
@@ -449,7 +484,7 @@ namespace Peasants
                     if (_bestSkillsToSum > 18) return 18;
                     return _bestSkillsToSum;
                 }
-                catch { return 6; }
+                catch { return 8; }
             }
             set
             {

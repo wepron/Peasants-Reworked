@@ -896,14 +896,19 @@ namespace Peasants
         public static bool IsCompanionLimitReached()
         {
             try
-            {
-                Clan player = Clan.PlayerClan;
-                if (player == null) return false;
+            {   // если у ГГ нет клана вернуть ложь? нахуя это?
+                if (Clan.PlayerClan == null) return false;
+                else
+                {
+                    // пишем в limit текущий лимит компаньонов клана ГГ
+                    int limit = Clan.PlayerClan.CompanionLimit;
+                    // текущее кол-во членов
+                    int current = CountPlayerCompanions();
+                    // если текущее больше или равно лимиту
+                    if (current < limit) return false;
+                    else return true;
+                }
 
-                int limit = player.CompanionLimit;
-                int current = CountPlayerCompanions();
-
-                return current >= limit;
             }
             catch (Exception ex)
             {
@@ -917,29 +922,23 @@ namespace Peasants
         {
             try
             {
-                Clan player = Clan.PlayerClan;
-                if (player == null) return 0;
-
+                if (Clan.PlayerClan == null) return 0;
                 int count = 0;
-
-                if (Campaign.Current != null && Campaign.Current.AliveHeroes != null)
+                foreach (Hero h in Clan.PlayerClan.Companions)
                 {
-                    foreach (Hero h in Campaign.Current.AliveHeroes)
+                    try
                     {
-                        try
-                        {
-                            if (h == null) continue;
-                            if (!h.IsAlive) continue;
-                            if (h.CompanionOf == player) count++;
-                        }
-                        catch
-                        {
-                            // Пропускаем кривого героя, не валим весь подсчёт.
-                        }
+                        if (h == null) continue;
+                        if (!h.IsAlive) continue;
+                        if (h.CompanionOf == Clan.PlayerClan) count++;
+                    }
+                    catch
+                    {
+                        // Пропускаем кривого героя, не валим весь подсчёт.
                     }
                 }
-
                 return count;
+
             }
             catch (Exception ex)
             {

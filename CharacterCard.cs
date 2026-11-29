@@ -186,8 +186,6 @@ namespace Peasants
                             GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
                         }
 
-                       
-
                         _hero.ChangeState(CharacterStates.Active);
                         _hero.SetNewOccupation(Occupation.Lord);
 

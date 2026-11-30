@@ -85,7 +85,26 @@ namespace Peasants
         }
 
         [DataSourceProperty]
-        public string PriceText => "Price: " + _price + " denars";
+        public string PriceText
+        {
+            get
+            {
+                try
+                {
+                    // Владелец поселения ничего не платит — показываем это явно,
+                    // чтобы "Price: 0 denars" не читалось как баг.
+                    if (PeasantsBehavior.IsPlayerOwnerOfCurrentSettlement())
+                    {
+                        return "Free (owner)";
+                    }
+                }
+                catch
+                {
+                    // не критично, падаем в обычный текст ниже
+                }
+                return "Price: " + _price + " denars";
+            }
+        }
 
         [DataSourceProperty]
         public bool IsAffordable
@@ -146,7 +165,8 @@ namespace Peasants
             }
 
             // Цена считается один раз при создании карточки.
-            // CurrentBaseCost уже установлен в PeasantsBehavior.HirePeasant().
+            // CurrentBaseCost уже установлен в PeasantsBehavior.HirePeasant()/Part2().
+            // При владении поселением оба слагаемых = 0, Price = 0.
             try
             {
                 int baseCost = PeasantsBehavior.CurrentBaseCost;
@@ -168,8 +188,14 @@ namespace Peasants
         public void Click()
         {
             try
-            {   // ===================== БРАК =====================
-                if (PeasantsBehavior.selectedHero != null)
+            {
+                // Захватываем контекст в локальную переменную один раз.
+                // Это защита от гонок, если PeasantsBehavior.selectedHero
+                // поменяется где-то между чтениями в этом методе.
+                Hero marriageTarget = PeasantsBehavior.selectedHero;
+
+                // ===================== БРАК =====================
+                if (marriageTarget != null)
                 {
                     if (!IsAffordable)
                     {
@@ -179,42 +205,67 @@ namespace Peasants
                             Colors.Red));
                         return;
                     }
+
+                    if (Price > 0)
+                    {
+                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                    }
+
+                    // Сохраняем исходное состояние для отката.
+                    // Снимаем ДО мутаций, чтобы при провале брака
+                    // не оставить героя в чужом клане / лордом.
+                    Clan originalClan = _hero.Clan;
+                    Occupation originalOccupation = _hero.Occupation;
+
+                    _hero.ChangeState(CharacterStates.Active);
+                    _hero.SetNewOccupation(Occupation.Lord);
+
+                    if (marriageTarget.Clan == null)
+                    {
+                        marriageTarget.Clan = Hero.MainHero.Clan;
+                    }
+
+                    Clan targetClan = marriageTarget.Clan ?? Hero.MainHero.Clan;
+                    if (_hero.Clan != targetClan)
+                    {
+                        _hero.Clan = targetClan;
+                    }
+
+                    MarriageAction.Apply(marriageTarget, _hero, true);
+
+                    if (_hero.Spouse != null)
+                    {
+                        _hero.SetHasMet();
+                        AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+                    }
                     else
                     {
-                        if (Price > 0)
+                        // Откат: брак не состоялся — не оставляем героя
+                        // в клане игрока и не оставляем его лордом.
+                        try
                         {
-                            GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                            if (_hero.Clan != originalClan)
+                            {
+                                _hero.Clan = originalClan;
+                            }
+                            _hero.SetNewOccupation(originalOccupation);
                         }
-
-                        _hero.ChangeState(CharacterStates.Active);
-                        _hero.SetNewOccupation(Occupation.Lord);
-
-                        if (PeasantsBehavior.selectedHero.Clan == null)
-                        {
-                            PeasantsBehavior.selectedHero.Clan = Hero.MainHero.Clan;
-                        }
-
-                        Clan targetClan = PeasantsBehavior.selectedHero.Clan ?? Hero.MainHero.Clan;
-                        if (_hero.Clan != targetClan)
-                        {
-                            _hero.Clan = targetClan;
-                        }
-
-                        MarriageAction.Apply(PeasantsBehavior.selectedHero, _hero, true);
-
-                        if (_hero.Spouse != null)
-                        {
-                            _hero.SetHasMet();
-                            AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
-                        }
-                        else
+                        catch (Exception rbEx)
                         {
                             InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] MarriageAction.Apply() did nothing. " +
-                            "One of the participants has CanMarry() == false.",
-                            Colors.Red));
+                                "[Peasants] Marriage rollback error: " + rbEx.Message,
+                                Colors.Red));
                         }
+
+                        InformationManager.DisplayMessage(new InformationMessage(
+                            "[Peasants] MarriageAction.Apply() did nothing. " +
+                            "One of the participants has CanMarry() == false. " +
+                            "Hero clan/occupation rolled back.",
+                            Colors.Red));
                     }
+
+                    // Явный сброс контекста брака — не ждём DeleteVMLayer,
+                    // чтобы даже при исключении ниже selectedHero не утёк.
                     PeasantsBehavior.selectedHero = null;
                 }
                 else
@@ -231,38 +282,35 @@ namespace Peasants
                         PeasantsBehavior.DeleteVMLayer();
                         return;
                     }
-                    else
+
+                    // Цена уже посчитана в конструкторе. Если денег не хватает —
+                    // не нанимаем, окно не закрываем, кандидатов не трогаем.
+                    if (!IsAffordable)
                     {
-                        // Цена уже посчитана в конструкторе. Если денег не хватает —
-                        // не нанимаем, окно не закрываем, кандидатов не трогаем.
-                        if (!IsAffordable)
-                        {
-                            InformationManager.DisplayMessage(new InformationMessage(
-                                "[Peasants] Not enough gold: need " + Price +
-                                ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
-                                Colors.Red));
-                            return;
-                        }
-                        else
-                        {
-                            _hero.ChangeState(CharacterStates.Active);
-                            _hero.SetNewOccupation(Occupation.Wanderer);
-
-                            // Списываем стоимость найма (деньги уходят «в никуда»).
-                            if (Price > 0)
-                            {
-                                GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
-                            }
-
-                            AddCompanionAction.Apply(Clan.PlayerClan, _hero);
-                            _hero.SetHasMet();
-                            AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
-
-                            InformationManager.DisplayMessage(new InformationMessage(
-                                "[Peasants] Hired for " + Price + " denars.",
-                                Colors.Yellow));
-                        }
+                        InformationManager.DisplayMessage(new InformationMessage(
+                            "[Peasants] Not enough gold: need " + Price +
+                            ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
+                            Colors.Red));
+                        return;
                     }
+
+                    _hero.ChangeState(CharacterStates.Active);
+                    _hero.SetNewOccupation(Occupation.Wanderer);
+
+                    // Списываем стоимость найма (деньги уходят «в никуда»).
+                    // При владении поселением Price == 0, транзакция пропускается.
+                    if (Price > 0)
+                    {
+                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                    }
+
+                    AddCompanionAction.Apply(Clan.PlayerClan, _hero);
+                    _hero.SetHasMet();
+                    AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] Hired for " + Price + " denars.",
+                        Colors.Yellow));
                 }
 
                 PeasantsBehavior.CleanupUnusedCandidates(_hero);
@@ -277,7 +325,6 @@ namespace Peasants
                 try { PeasantsBehavior.DeleteVMLayer(); } catch { }
             }
         }
-
         public override void RefreshValues()
         {
             base.RefreshValues();

@@ -30,6 +30,25 @@ namespace Peasants
         public static List<Hero> CurrentCandidates = new List<Hero>();
         public static int CurrentBaseCost = 0;
 
+        /// <summary>
+        /// Единая точка правды: является ли игрок владельцем текущего поселения.
+        /// Если да — все ограничения по отношениям снимаются, цена найма 0.
+        /// </summary>
+        public static bool IsPlayerOwnerOfCurrentSettlement()
+        {
+            try
+            {
+                Settlement settlement = Settlement.CurrentSettlement;
+                if (settlement == null) return false;
+                if (Clan.PlayerClan == null) return false;
+                return settlement.OwnerClan == Clan.PlayerClan;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
         private static int GetRelationWithPlayer(Hero hero)
         {
             try
@@ -55,6 +74,9 @@ namespace Peasants
                         if (n != null && n.IsAlive) all.Add(n);
                     }
                 }
+
+                // Владелец поселения — все его знаменитости обязаны служить.
+                if (IsPlayerOwnerOfCurrentSettlement()) return all;
 
                 PeasantsSettings settings = PeasantsSettings.Instance;
                 if (settings == null || !settings.ConsiderNotableRelations) return all;
@@ -103,6 +125,9 @@ namespace Peasants
                 PeasantsSettings settings = PeasantsSettings.Instance;
                 if (settings == null) return 0;
 
+                // Владелец не платит ни себе, ни своим нотаблям, ни своему лорду.
+                if (IsPlayerOwnerOfCurrentSettlement()) return 0;
+
                 int baseCost = Math.Max(1, settings.BaseHireCost);
                 int total = 0;
 
@@ -119,7 +144,10 @@ namespace Peasants
                 if (settings.ConsiderLordRelations)
                 {
                     Hero lord = GetVillageLord();
-                    if (lord != null)
+                    // Защитная проверка: если вдруг лорд — сам игрок (например, владеет
+                    // кланом, но не этим поселением — теоретически невозможно, но всё же),
+                    // не начисляем 8× базовой цены за «отношения с собой = 0».
+                    if (lord != null && lord != Hero.MainHero)
                     {
                         int rel = GetRelationWithPlayer(lord);
                         if (rel >= settings.LordRelationThreshold)
@@ -144,32 +172,37 @@ namespace Peasants
             try
             {
                 PeasantsSettings settings = PeasantsSettings.Instance;
-                if (settings == null || !settings.PriceForSkills || hero == null) return 0;
+                if (settings == null || hero == null) return 0;
+
+                // Владелец не покупает навыки, он призывает своих.
+                if (IsPlayerOwnerOfCurrentSettlement()) return 0;
+
+                if (!settings.PriceForSkills) return 0;
 
                 int count = settings.BestSkillsToSum;
                 int multiplier = settings.SkillMultiplier;
 
                 List<int> values = new List<int>
-        {
-            hero.GetSkillValue(DefaultSkills.OneHanded),
-            hero.GetSkillValue(DefaultSkills.TwoHanded),
-            hero.GetSkillValue(DefaultSkills.Polearm),
-            hero.GetSkillValue(DefaultSkills.Bow),
-            hero.GetSkillValue(DefaultSkills.Crossbow),
-            hero.GetSkillValue(DefaultSkills.Throwing),
-            hero.GetSkillValue(DefaultSkills.Athletics),
-            hero.GetSkillValue(DefaultSkills.Riding),
-            hero.GetSkillValue(DefaultSkills.Crafting),
-            hero.GetSkillValue(DefaultSkills.Scouting),
-            hero.GetSkillValue(DefaultSkills.Tactics),
-            hero.GetSkillValue(DefaultSkills.Roguery),
-            hero.GetSkillValue(DefaultSkills.Charm),
-            hero.GetSkillValue(DefaultSkills.Leadership),
-            hero.GetSkillValue(DefaultSkills.Trade),
-            hero.GetSkillValue(DefaultSkills.Steward),
-            hero.GetSkillValue(DefaultSkills.Medicine),
-            hero.GetSkillValue(DefaultSkills.Engineering)
-        };
+                {
+                    hero.GetSkillValue(DefaultSkills.OneHanded),
+                    hero.GetSkillValue(DefaultSkills.TwoHanded),
+                    hero.GetSkillValue(DefaultSkills.Polearm),
+                    hero.GetSkillValue(DefaultSkills.Bow),
+                    hero.GetSkillValue(DefaultSkills.Crossbow),
+                    hero.GetSkillValue(DefaultSkills.Throwing),
+                    hero.GetSkillValue(DefaultSkills.Athletics),
+                    hero.GetSkillValue(DefaultSkills.Riding),
+                    hero.GetSkillValue(DefaultSkills.Crafting),
+                    hero.GetSkillValue(DefaultSkills.Scouting),
+                    hero.GetSkillValue(DefaultSkills.Tactics),
+                    hero.GetSkillValue(DefaultSkills.Roguery),
+                    hero.GetSkillValue(DefaultSkills.Charm),
+                    hero.GetSkillValue(DefaultSkills.Leadership),
+                    hero.GetSkillValue(DefaultSkills.Trade),
+                    hero.GetSkillValue(DefaultSkills.Steward),
+                    hero.GetSkillValue(DefaultSkills.Medicine),
+                    hero.GetSkillValue(DefaultSkills.Engineering)
+                };
 
                 values.Sort((a, b) => b.CompareTo(a));
 
@@ -179,7 +212,6 @@ namespace Peasants
                     sum += values[i];
                 }
 
-                // Применяем множитель к сумме навыков
                 return sum * multiplier;
             }
             catch (Exception ex)
@@ -189,7 +221,6 @@ namespace Peasants
                 return 0;
             }
         }
-
 
         public static bool IsHireAllowed(out string reason)
         {
@@ -210,6 +241,9 @@ namespace Peasants
                     return false;
                 }
 
+                // Владелец поселения — ограничений по отношениям нет.
+                if (IsPlayerOwnerOfCurrentSettlement()) return true;
+
                 if (settings.ConsiderNotableRelations)
                 {
                     List<Hero> qualified = GetQualifiedNotables();
@@ -223,17 +257,16 @@ namespace Peasants
                 if (settings.ConsiderLordRelations)
                 {
                     Hero lord = GetVillageLord();
-                    if (lord == null)
+                    // lord == null больше не блокирует наём — просто не учитываем
+                    // его в цене. Блокировка только если лорд есть и отношение плохое.
+                    if (lord != null && lord != Hero.MainHero)
                     {
-                        reason = "Village lord not found.";
-                        return false;
-                    }
-
-                    int rel = GetRelationWithPlayer(lord);
-                    if (rel < settings.LordRelationThreshold)
-                    {
-                        reason = "Village lord relation too low.";
-                        return false;
+                        int rel = GetRelationWithPlayer(lord);
+                        if (rel < settings.LordRelationThreshold)
+                        {
+                            reason = "Village lord relation too low.";
+                            return false;
+                        }
                     }
                 }
 
@@ -294,7 +327,12 @@ namespace Peasants
         private void HirePeasant()
         {
             try
+
             {
+                // Явный сброс: наём — не брак. Даже если предыдущее окно
+                // было закрыто некорректно, здесь мы гарантированно чисты.
+                selectedHero = null;
+
                 if (IsCompanionLimitReached())
                 {
                     InformationManager.DisplayMessage(new InformationMessage(
@@ -637,6 +675,11 @@ namespace Peasants
                 layer = null;
                 gauntletMovie = null;
                 characterSelectorVM = null;
+
+                // Сбрасываем контекст брака: следующее открытие окна
+                // не должно унаследовать выбранного родственника
+                // от предыдущей отменённой/завершённой сессии.
+                selectedHero = null;
             }
             catch (Exception ex)
             {
@@ -687,51 +730,17 @@ namespace Peasants
         {
         }
 
-        private void AddMenuItems(CampaignGameStarter campaignGameStarter)
+        /// <summary>
+        /// Возвращает список членов клана игрока, подходящих для брака.
+        /// Используется и для предиката видимости меню, и для ShowFamilyList.
+        /// </summary>
+        private static List<Hero> GetSuitableFamilyMembers()
         {
+            List<Hero> result = new List<Hero>();
             try
             {
-                campaignGameStarter.AddGameMenuOption(
-                    "village",
-                    "marry_peasant",
-                    "Arrange a marriage",
-                    args =>
-                    {
-                        args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
-                        args.IsEnabled = true;
-                        args.Tooltip = new TextObject("Marry a family member to a local peasant", null);
-                        return IsHireAllowed(out _);
-                    },
-                    args => { ShowFamilyList(); },
-                    false, 1, false, null);
-
-                campaignGameStarter.AddGameMenuOption(
-                    "village",
-                    "recruit_peasant",
-                    "Recruit a companion",
-                    args =>
-                    {
-                        args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
-                        args.IsEnabled = true;
-                        args.Tooltip = new TextObject("Hire a peasant Companion", null);
-
-                        return IsHireAllowed(out _);
-                    },
-                    args => { HirePeasant(); },
-                    false, 1, false, null);
-            }
-            catch (Exception ex)
-            {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] AddMenuItems error: " + ex.Message, Colors.Red));
-            }
-        }
-
-        private void ShowFamilyList()
-        {
-            try
-            {
-                List<InquiryElement> inquiryElements = new List<InquiryElement>();
+                if (Hero.MainHero == null) return result;
+                if (Campaign.Current?.AliveHeroes == null) return result;
 
                 foreach (Hero hero in Campaign.Current.AliveHeroes)
                 {
@@ -743,8 +752,105 @@ namespace Peasants
                             hero.Spouse == null &&
                             hero.Occupation == Occupation.Lord;
 
-                        if (!suitable) continue;
+                        if (suitable) result.Add(hero);
+                    }
+                    catch { /* пропускаем кривого героя */ }
+                }
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] GetSuitableFamilyMembers error: " + ex.Message, Colors.Red));
+            }
+            return result;
+        }
 
+        private void AddMenuItems(CampaignGameStarter campaignGameStarter)
+        {
+            try
+            {
+                campaignGameStarter.AddGameMenuOption(
+                    "village",
+                    "marry_peasant",
+                    "Arrange a marriage",
+                    args =>
+                    {
+                        args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
+
+                        bool hasCandidates = GetSuitableFamilyMembers().Count > 0;
+                        bool allowed = IsHireAllowed(out string reason);
+
+                        args.IsEnabled = hasCandidates && allowed;
+
+                        if (!hasCandidates)
+                            args.Tooltip = new TextObject("You have no single clan members.", null);
+                        else if (!allowed && !string.IsNullOrEmpty(reason))
+                            args.Tooltip = new TextObject(reason, null);
+                        else
+                            args.Tooltip = new TextObject("Marry a family member to a local peasant", null);
+
+                        return true;
+                    },
+                    args => { ShowFamilyList(); },
+                    false, 1, false, null);
+
+                campaignGameStarter.AddGameMenuOption(
+                    "village",
+                    "recruit_peasant",
+                    "Recruit a companion",
+                    args =>
+                    {
+                        args.optionLeaveType = GameMenuOption.LeaveType.Submenu;
+
+                        bool limitReached = IsCompanionLimitReached();
+                        bool allowed = IsHireAllowed(out string reason);
+
+                        args.IsEnabled = !limitReached && allowed;
+
+                        if (limitReached)
+                            args.Tooltip = new TextObject("Companion limit reached.", null);
+                        else if (!allowed && !string.IsNullOrEmpty(reason))
+                            args.Tooltip = new TextObject(reason, null);
+                        else
+                            args.Tooltip = new TextObject("Hire a peasant Companion", null);
+
+                        return true;
+                    },
+                    args => { HirePeasant(); },
+                    false, 1, false, null);
+            }
+            catch (Exception ex)
+            {
+                InformationManager.DisplayMessage(new InformationMessage(
+                    "[Peasants] AddMenuItems error: " + ex.Message, Colors.Red));
+            }
+        }
+        private void ShowFamilyList()
+        {
+            try
+            {
+                List<Hero> familyMembers = GetSuitableFamilyMembers();
+
+                if (familyMembers.Count < 1)
+                {
+                    // Должно быть недостижимо (меню скрыто предикатом), но на всякий случай.
+                    InformationManager.ShowInquiry(
+                        new InquiryData(
+                            "Arrange Marriage Not Possible",
+                            "You have no single clan members",
+                            true, false,
+                            "OK", "",
+                            null, null),
+                        true, false);
+                    return;
+                }
+
+                List<InquiryElement> inquiryElements = new List<InquiryElement>();
+
+                foreach (Hero hero in familyMembers)
+                {
+                    try
+                    {
                         inquiryElements.Add(new InquiryElement(
                             hero.CharacterObject.HeroObject,
                             hero.Name + " - " + hero.Age.ToString("0"),
@@ -826,54 +932,76 @@ namespace Peasants
                     return;
                 }
 
-                selectedHero = hero;
-
-                List<Hero> candidates = new List<Hero>();
-                List<CharacterObject> troops = new List<CharacterObject>();
-
-                try
-                {
-                    foreach (Hero notable in Settlement.CurrentSettlement.Notables)
-                    {
-                        if (notable == null) continue;
-
-                        foreach (CharacterObject troop in notable.VolunteerTypes)
-                        {
-                            if (troop != null && hero.IsFemale != troop.IsFemale)
-                            {
-                                troops.Add(troop);
-                            }
-                        }
-                    }
-                }
-                catch (Exception ex)
+                if (hero == null)
                 {
                     InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Gathering troops error: " + ex.Message, Colors.Red));
+                        "[Peasants] No family member selected.",
+                        Colors.Red));
+                    return;
                 }
 
-                for (int i = 0; i < 10; i++)
+                selectedHero = hero;
+
+                // Та же модель, что и для компаньонов: 3 кандидата от каждого
+                // квалифицированного нотабля. При владении деревней квалифицированы все.
+                List<Hero> qualified = GetQualifiedNotables();
+                if (qualified.Count == 0)
                 {
+                    InformationManager.DisplayMessage(new InformationMessage(
+                        "[Peasants] No qualified notables — cannot create candidates.", Colors.Red));
+                    return;
+                }
+
+                List<Hero> candidates = new List<Hero>();
+
+                foreach (Hero notable in qualified)
+                {
+                    // Волонтёры для брака — только из пула ЭТОГО нотабля,
+                    // отфильтрованные по противоположному полу к выбранному родственнику.
+                    List<CharacterObject> troops = new List<CharacterObject>();
                     try
                     {
-                        int age = PickCandidateAge(asCompanion: false);
-
-                        bool tryRecruit = MBRandom.RandomInt(0, 100) < GetVolunteerChance() && troops.Count > 0;
-
-                        if (tryRecruit)
+                        if (notable.VolunteerTypes != null)
                         {
-                            CharacterObject troop = CoreExtensions.GetRandomElement<CharacterObject>(troops);
-                            candidates.Add(CreateRecruit(troop, asCompanion: false, age: age));
-                        }
-                        else
-                        {
-                            candidates.Add(CreatePeasant(!hero.IsFemale, asCompanion: false, age: age));
+                            foreach (CharacterObject troop in notable.VolunteerTypes)
+                            {
+                                if (troop != null && hero.IsFemale != troop.IsFemale)
+                                {
+                                    troops.Add(troop);
+                                }
+                            }
                         }
                     }
                     catch (Exception ex)
                     {
                         InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] Candidate creation error: " + ex.Message, Colors.Red));
+                            "[Peasants] Gathering troops error: " + ex.Message, Colors.Red));
+                    }
+
+                    for (int k = 0; k < 3; k++)
+                    {
+                        try
+                        {
+                            int age = PickCandidateAge(asCompanion: false);
+
+                            bool tryRecruit = MBRandom.RandomInt(0, 100) < GetVolunteerChance()
+                                              && troops.Count > 0;
+
+                            if (tryRecruit)
+                            {
+                                CharacterObject troop = CoreExtensions.GetRandomElement<CharacterObject>(troops);
+                                candidates.Add(CreateRecruit(troop, asCompanion: false, age: age));
+                            }
+                            else
+                            {
+                                candidates.Add(CreatePeasant(!hero.IsFemale, asCompanion: false, age: age));
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            InformationManager.DisplayMessage(new InformationMessage(
+                                "[Peasants] Candidate creation error: " + ex.Message, Colors.Red));
+                        }
                     }
                 }
 
@@ -893,22 +1021,16 @@ namespace Peasants
                     "[Peasants] Part2 error: " + ex.Message, Colors.Red));
             }
         }
+
         public static bool IsCompanionLimitReached()
         {
             try
-            {   // если у ГГ нет клана вернуть ложь? нахуя это?
+            {
                 if (Clan.PlayerClan == null) return false;
-                else
-                {
-                    // пишем в limit текущий лимит компаньонов клана ГГ
-                    int limit = Clan.PlayerClan.CompanionLimit;
-                    // текущее кол-во членов
-                    int current = CountPlayerCompanions();
-                    // если текущее больше или равно лимиту
-                    if (current < limit) return false;
-                    else return true;
-                }
 
+                int limit = Clan.PlayerClan.CompanionLimit;
+                int current = CountPlayerCompanions();
+                return current >= limit;
             }
             catch (Exception ex)
             {
@@ -938,7 +1060,6 @@ namespace Peasants
                     }
                 }
                 return count;
-
             }
             catch (Exception ex)
             {
@@ -947,6 +1068,5 @@ namespace Peasants
                 return 0;
             }
         }
-
     }
 }

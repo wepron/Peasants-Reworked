@@ -370,16 +370,21 @@ namespace Peasants
             }
         }
 
-        // ===================== Hire Cost (Group 6) =====================
-        private int _baseHireCost = 10;
-
+        //=////=// //=////=////=////=////=// (Group 6) Hire Cost Стоимость найма
+        // Базовая цена
+        private int _baseHireCost = 10; 
+        // 6 группа
         [SettingPropertyGroup("Hire Cost", GroupOrder = 6)]
+        // Базовая цена, от 10 до 10000. группа 6.0
         [SettingPropertyInteger("Base Hire Cost", 10, 10000, Order = 0,
+            // не требует перезапуска
             RequireRestart = false,
+            // Подсказка 
             HintText = "Base cost of hiring a companion. Actual cost depends on relations and skills. Default 10.")]
+        
         public int BaseHireCost
         {
-            get
+            get // Получить. Выполняется при чтении значения свойства
             {
                 try
                 {
@@ -389,7 +394,7 @@ namespace Peasants
                 }
                 catch { return 10; }
             }
-            set
+            set // Принимает новое значение (value) и сохраняет его в поле _baseHireCost.
             {
                 try
                 {

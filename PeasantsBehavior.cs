@@ -146,8 +146,8 @@ namespace Peasants
                 PeasantsSettings settings = PeasantsSettings.Instance;
                 if (settings == null || !settings.PriceForSkills || hero == null) return 0;
 
-                int count = Math.Max(1, Math.Min(18, settings.BestSkillsToSum));
-                int multiplier = Math.Max(1, Math.Min(100, settings.SkillMultiplier));
+                int count = settings.BestSkillsToSum;
+                int multiplier = settings.SkillMultiplier;
 
                 List<int> values = new List<int>
         {

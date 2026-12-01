@@ -19,6 +19,7 @@ namespace Peasants
         private MBBindingList<EncyclopediaSkillVM> _skills;
 
         private int _price;
+        private int _skillsCost;
         private bool _isAffordable;
 
         public string Name
@@ -29,7 +30,7 @@ namespace Peasants
                 {
                     if (_hero == null) return "?";
 
-                    TextObject text = new TextObject("{NAME}\n(Age : {AGE})", null);
+                    TextObject text = new TextObject("{=PS_CardNameAge}{NAME}\n(Age : {AGE})", null);
                     text.SetTextVariable("NAME", _hero.Name);
                     text.SetTextVariable("AGE", (int)_hero.Age);
                     return text.ToString();
@@ -84,6 +85,53 @@ namespace Peasants
             }
         }
 
+        private string GetMarriagePenaltyText()
+        {
+            try
+            {
+                if (PeasantsBehavior.selectedHero == null) return string.Empty;
+
+                PeasantsSettings settings = PeasantsSettings.Instance;
+                Clan playerClan = Clan.PlayerClan;
+                if (settings == null || playerClan == null) return string.Empty;
+
+                bool hasInf = settings.EnableInfluencePenalty;
+                bool hasRenown = settings.EnableRenownPenalty;
+                if (!hasInf && !hasRenown) return string.Empty;
+
+                int tier = playerClan.Tier;
+                int multiplier = settings.ScalePenaltyByClanTier
+                    ? PeasantsBehavior.GetClanTierPenaltyMultiplier(tier)
+                    : 1;
+
+                int infLoss = settings.InfluencePenalty * multiplier;
+                int renownLoss = settings.RenownPenalty * multiplier;
+
+                if (hasInf && hasRenown)
+                {
+                    TextObject bothObj = new TextObject("{=PS_CardPenaltyBoth}-{INF} Influence, -{RENOWN} Renown", null);
+                    bothObj.SetTextVariable("INF", infLoss);
+                    bothObj.SetTextVariable("RENOWN", renownLoss);
+                    return bothObj.ToString();
+                }
+
+                if (hasInf)
+                {
+                    TextObject infObj = new TextObject("{=PS_CardPenaltyInf}-{INF} Influence", null);
+                    infObj.SetTextVariable("INF", infLoss);
+                    return infObj.ToString();
+                }
+
+                TextObject renownObj = new TextObject("{=PS_CardPenaltyRenown}-{RENOWN} Renown", null);
+                renownObj.SetTextVariable("RENOWN", renownLoss);
+                return renownObj.ToString();
+            }
+            catch
+            {
+                return string.Empty;
+            }
+        }
+
         [DataSourceProperty]
         public string PriceText
         {
@@ -91,20 +139,24 @@ namespace Peasants
             {
                 try
                 {
-                    // Владелец поселения ничего не платит — показываем это явно,
-                    // чтобы "Price: 0 denars" не читалось как баг.
                     if (PeasantsBehavior.IsPlayerOwnerOfCurrentSettlement())
                     {
-                        return "Free (owner)";
+                        return new TextObject("{=PS_CardFreeOwner}Free (owner)", null).ToString();
                     }
                 }
-                catch
-                {
-                    // не критично, падаем в обычный текст ниже
-                }
-                return "Price: " + _price + " denars";
+                catch { }
+
+                TextObject priceObj = new TextObject("{=PS_CardPrice}Price: {PRICE} denars", null);
+                priceObj.SetTextVariable("PRICE", _price);
+                return priceObj.ToString();
             }
         }
+
+        [DataSourceProperty]
+        public string PenaltyText => GetMarriagePenaltyText();
+
+        [DataSourceProperty]
+        public bool HasPenalty => !string.IsNullOrEmpty(PenaltyText);
 
         [DataSourceProperty]
         public bool IsAffordable
@@ -124,6 +176,11 @@ namespace Peasants
         [DataSourceProperty]
         public string PriceColor => _isAffordable ? "#FFFFFFFF" : "#FFFF4040";
 
+        [DataSourceProperty]
+        public string PenaltyColor => "#FF3030FF";
+
+
+
         public CharacterCard(Hero hero)
         {
             _hero = hero;
@@ -138,8 +195,8 @@ namespace Peasants
             }
             catch (System.Exception ex)
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] Card FillFrom error: " + ex.Message, Colors.Red));
+                PeasantsLogger.Error($"CharacterCard.FillFrom ({_hero?.Name})", ex);
+                PeasantsLogger.Chat("[Peasants] Card FillFrom error: " + ex.Message, Colors.Red);
             }
 
             Skills = new MBBindingList<EncyclopediaSkillVM>();
@@ -159,25 +216,26 @@ namespace Peasants
                 }
                 catch (System.Exception ex)
                 {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Card skills error: " + ex.Message, Colors.Red));
+                    PeasantsLogger.Error($"CharacterCard.Skills ({_hero?.Name})", ex);
+                    PeasantsLogger.Chat("[Peasants] Card skills error: " + ex.Message, Colors.Red);
                 }
             }
 
-            // Цена считается один раз при создании карточки.
-            // CurrentBaseCost уже установлен в PeasantsBehavior.HirePeasant()/Part2().
-            // При владении поселением оба слагаемых = 0, Price = 0.
             try
             {
                 int baseCost = PeasantsBehavior.CurrentBaseCost;
-                int skillsCost = PeasantsBehavior.ComputeSkillsCost(_hero);
-                Price = baseCost + skillsCost;
-                IsAffordable = Hero.MainHero != null && Hero.MainHero.Gold >= Price;
+                _skillsCost = PeasantsBehavior.ComputeSkillsCost(_hero);
+                Price = baseCost + _skillsCost;
+                int playerGold = Hero.MainHero?.Gold ?? 0;
+                IsAffordable = Hero.MainHero != null && playerGold >= Price;
+
+                PeasantsLogger.Info($"Card created: Name='{_hero?.Name?.ToString() ?? "NULL"}', Age={(int)(_hero?.Age ?? 0)}, Female={_hero?.IsFemale}, BaseCost={baseCost}, SkillsCost={_skillsCost}, TotalPrice={Price}, PlayerGold={playerGold}, Affordable={IsAffordable}");
             }
             catch (System.Exception ex)
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] Card price error: " + ex.Message, Colors.Red));
+                PeasantsLogger.Error($"CharacterCard.PriceCalc ({_hero?.Name})", ex);
+                PeasantsLogger.Chat("[Peasants] Card price error: " + ex.Message, Colors.Red);
+                _skillsCost = 0;
                 Price = 0;
                 IsAffordable = true;
             }
@@ -187,61 +245,55 @@ namespace Peasants
 
         public void Click()
         {
+            PeasantsLogger.Info($"CharacterCard.Click invoked for candidate '{_hero?.Name?.ToString() ?? "NULL"}' (Price: {Price}, SkillsCost: {_skillsCost}, Affordable: {IsAffordable}).");
+
             try
             {
-                // Захватываем контекст в локальную переменную один раз.
-                // Это защита от гонок, если PeasantsBehavior.selectedHero
-                // поменяется где-то между чтениями в этом методе.
                 Hero marriageTarget = PeasantsBehavior.selectedHero;
 
                 // ===================== БРАК =====================
                 if (marriageTarget != null)
                 {
+                    PeasantsLogger.Info($"Marriage flow started: Target='{marriageTarget.Name}' (Clan: {Cn(marriageTarget)}), Candidate='{_hero?.Name}' (Clan: {Cn(_hero)}), Price={Price}, SkillsCost={_skillsCost}.");
+
                     if (!IsAffordable)
                     {
-                        InformationManager.DisplayMessage(new InformationMessage(
+                        PeasantsLogger.Warn($"Marriage aborted: not enough gold. Need {Price}, have {Hero.MainHero?.Gold ?? 0}.");
+                        PeasantsLogger.Chat(
                             "[Peasants] Not enough gold: need " + Price +
                             ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
-                            Colors.Red));
+                            Colors.Red);
                         return;
                     }
-
-                    if (Price > 0)
-                    {
-                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
-                    }
-
-                    // Сохраняем исходное состояние для отката.
-                    // Снимаем ДО мутаций, чтобы при провале брака
-                    // не оставить героя в чужом клане / лордом.
                     Clan originalClan = _hero.Clan;
                     Occupation originalOccupation = _hero.Occupation;
-
                     _hero.ChangeState(CharacterStates.Active);
                     _hero.SetNewOccupation(Occupation.Lord);
-
                     if (marriageTarget.Clan == null)
                     {
                         marriageTarget.Clan = Hero.MainHero.Clan;
                     }
-
                     Clan targetClan = marriageTarget.Clan ?? Hero.MainHero.Clan;
                     if (_hero.Clan != targetClan)
                     {
                         _hero.Clan = targetClan;
                     }
-
+                    PeasantsLogger.Info($"Applying MarriageAction between '{marriageTarget.Name}' and '{_hero.Name}' (TargetClan: {targetClan?.Name}).");
                     MarriageAction.Apply(marriageTarget, _hero, true);
-
                     if (_hero.Spouse != null)
                     {
+                        if (Price > 0)
+                        {
+                            PeasantsBehavior.DistributePayment(_hero, _skillsCost);
+                        }
+                        PeasantsBehavior.ApplyMarriagePenalties();
                         _hero.SetHasMet();
                         AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
+                        PeasantsLogger.Info($"Marriage succeeded! '{_hero.Name}' married to '{_hero.Spouse.Name}' and added to MainParty.");
                     }
                     else
                     {
-                        // Откат: брак не состоялся — не оставляем героя
-                        // в клане игрока и не оставляем его лордом.
+                        PeasantsLogger.Warn($"MarriageAction.Apply did nothing (_hero.Spouse is null). Rolling back clan and occupation for '{_hero.Name}'.");
                         try
                         {
                             if (_hero.Clan != originalClan)
@@ -249,79 +301,70 @@ namespace Peasants
                                 _hero.Clan = originalClan;
                             }
                             _hero.SetNewOccupation(originalOccupation);
+                            PeasantsLogger.Info($"Rollback completed for '{_hero.Name}'.");
                         }
                         catch (Exception rbEx)
                         {
-                            InformationManager.DisplayMessage(new InformationMessage(
-                                "[Peasants] Marriage rollback error: " + rbEx.Message,
-                                Colors.Red));
+                            PeasantsLogger.Error("CharacterCard.Click -> MarriageRollback", rbEx);
+                            PeasantsLogger.Chat(
+                            "[Peasants] Marriage rollback error: " + rbEx.Message,
+                            Colors.Red);
                         }
-
-                        InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] MarriageAction.Apply() did nothing. " +
-                            "One of the participants has CanMarry() == false. " +
-                            "Hero clan/occupation rolled back.",
-                            Colors.Red));
+                        PeasantsLogger.Chat(
+                        "[Peasants] MarriageAction.Apply() did nothing. " +
+                        "One of the participants has CanMarry() == false. " +
+                        "Hero clan/occupation rolled back.",
+                        Colors.Red);
                     }
-
-                    // Явный сброс контекста брака — не ждём DeleteVMLayer,
-                    // чтобы даже при исключении ниже selectedHero не утёк.
                     PeasantsBehavior.selectedHero = null;
                 }
                 else
                 {
                     // =================== НАЁМ КОМПАНЬОНА ===================
+                    PeasantsLogger.Info($"Companion hire flow started for '{_hero?.Name}', Price={Price}, SkillsCost={_skillsCost}.");
                     if (PeasantsBehavior.IsCompanionLimitReached())
                     {
-                        InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] Companion limit reached — hire cancelled. " +
-                            "(Защитная проверка в Click().)",
-                            Colors.Red));
-
+                        PeasantsLogger.Warn("Companion hire aborted in Click(): companion limit reached.");
+                        PeasantsLogger.Chat(
+                        "[Peasants] Companion limit reached — hire cancelled. " +
+                        "(Защитная проверка в Click().)",
+                        Colors.Red);
                         PeasantsBehavior.CleanupUnusedCandidates(null);
                         PeasantsBehavior.DeleteVMLayer();
                         return;
                     }
-
-                    // Цена уже посчитана в конструкторе. Если денег не хватает —
-                    // не нанимаем, окно не закрываем, кандидатов не трогаем.
                     if (!IsAffordable)
                     {
-                        InformationManager.DisplayMessage(new InformationMessage(
-                            "[Peasants] Not enough gold: need " + Price +
-                            ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
-                            Colors.Red));
+                        PeasantsLogger.Warn($"Companion hire aborted: not enough gold. Need {Price}, have {Hero.MainHero?.Gold ?? 0}.");
+                        PeasantsLogger.Chat(
+                        "[Peasants] Not enough gold: need " + Price +
+                        ", have " + (Hero.MainHero?.Gold ?? 0) + ".",
+                        Colors.Red);
                         return;
                     }
-
                     _hero.ChangeState(CharacterStates.Active);
                     _hero.SetNewOccupation(Occupation.Wanderer);
-
-                    // Списываем стоимость найма (деньги уходят «в никуда»).
-                    // При владении поселением Price == 0, транзакция пропускается.
                     if (Price > 0)
                     {
-                        GiveGoldAction.ApplyBetweenCharacters(Hero.MainHero, null, Price, true);
+                        PeasantsBehavior.DistributePayment(_hero, _skillsCost);
                     }
-
                     AddCompanionAction.Apply(Clan.PlayerClan, _hero);
                     _hero.SetHasMet();
                     AddHeroToPartyAction.Apply(_hero, MobileParty.MainParty, true);
-
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Hired for " + Price + " denars.",
-                        Colors.Yellow));
+                    PeasantsLogger.Info($"Companion '{_hero.Name}' successfully hired for {Price} denars and added to MainParty.");
+                    PeasantsLogger.Chat(
+                    "[Peasants] Hired for " + Price + " denars.",
+                    Colors.Yellow);
                 }
-
                 PeasantsBehavior.CleanupUnusedCandidates(_hero);
                 PeasantsBehavior.DeleteVMLayer();
             }
             catch (System.Exception ex)
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] Click EXCEPTION: " + ex.Message + "\n" + ex.StackTrace,
-                    Colors.Red));
-
+                PeasantsLogger.Error("CharacterCard.Click", ex);
+                PeasantsLogger.Chat(
+                "[Peasants] Click EXCEPTION: " + ex.Message + "\n" + ex.StackTrace,
+                Colors.Red);
                 try { PeasantsBehavior.DeleteVMLayer(); } catch { }
             }
         }

@@ -15,21 +15,24 @@ namespace Peasants
         protected override void OnBeforeInitialModuleScreenSetAsRoot()
         {
             base.OnBeforeInitialModuleScreenSetAsRoot();
+            PeasantsLogger.Info("OnBeforeInitialModuleScreenSetAsRoot called.");
         }
 
         protected override void OnGameStart(Game game, IGameStarter gameStarterObject)
         {
             try
             {
+                PeasantsLogger.Info($"OnGameStart called. GameType: {game?.GameType?.GetType().Name ?? "NULL"}");
                 if (game.GameType is Campaign)
                 {
                     ((CampaignGameStarter)gameStarterObject).AddBehavior(new PeasantsBehavior());
+                    PeasantsLogger.Info("PeasantsBehavior successfully registered in CampaignGameStarter.");
                 }
             }
             catch (Exception ex)
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] OnGameStart error: " + ex.Message, Colors.Red));
+                PeasantsLogger.Error("SubModule.OnGameStart", ex);
+                PeasantsLogger.Chat("[Peasants] OnGameStart error: " + ex.Message, Colors.Red);
             }
         }
 
@@ -38,6 +41,7 @@ namespace Peasants
             if (action != null)
             {
                 ActionsToExecuteNextTick.Add(action);
+                PeasantsLogger.Info($"Action queued for next tick. Queue size: {ActionsToExecuteNextTick.Count}");
             }
         }
 
@@ -47,10 +51,9 @@ namespace Peasants
 
             if (ActionsToExecuteNextTick.Count == 0) return;
 
-            // Снапшот: если во время выполнения action снова добавит что-то
-            // в очередь, это выполнится на следующем тике, а не сломает итерацию.
             List<Action> snapshot = ActionsToExecuteNextTick.ToList();
             ActionsToExecuteNextTick.Clear();
+            PeasantsLogger.Info($"Executing {snapshot.Count} queued tick action(s).");
 
             foreach (Action action in snapshot)
             {
@@ -60,8 +63,8 @@ namespace Peasants
                 }
                 catch (Exception ex)
                 {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Tick action error: " + ex.Message, Colors.Red));
+                    PeasantsLogger.Error("SubModule.OnApplicationTick", ex);
+                    PeasantsLogger.Chat("[Peasants] Tick action error: " + ex.Message, Colors.Red);
                 }
             }
         }
@@ -69,6 +72,7 @@ namespace Peasants
         protected override void OnSubModuleLoad()
         {
             base.OnSubModuleLoad();
+            PeasantsLogger.Info("SubModule loaded (Peasants).");
         }
     }
 }

@@ -12,6 +12,7 @@ namespace Peasants
         public CharacterSelectorVM(List<Hero> heroes)
         {
             Cards = new MBBindingList<CharacterCard>();
+            PeasantsLogger.Info($"CharacterSelectorVM initializing with {heroes?.Count ?? 0} hero(es).");
 
             if (heroes == null) return;
 
@@ -24,33 +25,36 @@ namespace Peasants
                 }
                 catch (Exception ex)
                 {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Card creation error: " + ex.Message, Colors.Red));
+                    PeasantsLogger.Error($"CharacterSelectorVM.ctor (hero: {hero?.Name})", ex);
+                    PeasantsLogger.Chat("[Peasants] Card creation error: " + ex.Message, Colors.Red);
                 }
             }
+
+            PeasantsLogger.Info($"CharacterSelectorVM created {Cards.Count} card(s).");
         }
 
         public void Close()
         {
+            PeasantsLogger.Info("CharacterSelectorVM.Close triggered by user (cancel/Esc).");
             try
             {
-                // Игрок закрыл окно без выбора (крестик/Esc).
-                // Удаляем всех кандидатов, которых только что создали.
-                // null означает "удалить всех" — см. CleanupUnusedCandidates.
                 PeasantsBehavior.CleanupUnusedCandidates(null);
             }
             catch (Exception ex)
             {
-                InformationManager.DisplayMessage(new InformationMessage(
-                    "[Peasants] Close/cleanup error: " + ex.Message, Colors.Red));
+                PeasantsLogger.Error("CharacterSelectorVM.Close -> CleanupUnusedCandidates", ex);
+                PeasantsLogger.Chat("[Peasants] Close/cleanup error: " + ex.Message, Colors.Red);
             }
             finally
             {
-                try { PeasantsBehavior.DeleteVMLayer(); }
+                try
+                {
+                    PeasantsBehavior.DeleteVMLayer();
+                }
                 catch (Exception ex)
                 {
-                    InformationManager.DisplayMessage(new InformationMessage(
-                        "[Peasants] Close/DeleteVMLayer error: " + ex.Message, Colors.Red));
+                    PeasantsLogger.Error("CharacterSelectorVM.Close -> DeleteVMLayer", ex);
+                    PeasantsLogger.Chat("[Peasants] Close/DeleteVMLayer error: " + ex.Message, Colors.Red);
                 }
             }
         }

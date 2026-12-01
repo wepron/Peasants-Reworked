@@ -85,53 +85,6 @@ namespace Peasants
             }
         }
 
-        private string GetMarriagePenaltyText()
-        {
-            try
-            {
-                if (PeasantsBehavior.selectedHero == null) return string.Empty;
-
-                PeasantsSettings settings = PeasantsSettings.Instance;
-                Clan playerClan = Clan.PlayerClan;
-                if (settings == null || playerClan == null) return string.Empty;
-
-                bool hasInf = settings.EnableInfluencePenalty;
-                bool hasRenown = settings.EnableRenownPenalty;
-                if (!hasInf && !hasRenown) return string.Empty;
-
-                int tier = playerClan.Tier;
-                int multiplier = settings.ScalePenaltyByClanTier
-                    ? PeasantsBehavior.GetClanTierPenaltyMultiplier(tier)
-                    : 1;
-
-                int infLoss = settings.InfluencePenalty * multiplier;
-                int renownLoss = settings.RenownPenalty * multiplier;
-
-                if (hasInf && hasRenown)
-                {
-                    TextObject bothObj = new TextObject("{=PS_CardPenaltyBoth}-{INF} Influence, -{RENOWN} Renown", null);
-                    bothObj.SetTextVariable("INF", infLoss);
-                    bothObj.SetTextVariable("RENOWN", renownLoss);
-                    return bothObj.ToString();
-                }
-
-                if (hasInf)
-                {
-                    TextObject infObj = new TextObject("{=PS_CardPenaltyInf}-{INF} Influence", null);
-                    infObj.SetTextVariable("INF", infLoss);
-                    return infObj.ToString();
-                }
-
-                TextObject renownObj = new TextObject("{=PS_CardPenaltyRenown}-{RENOWN} Renown", null);
-                renownObj.SetTextVariable("RENOWN", renownLoss);
-                return renownObj.ToString();
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }
-
         [DataSourceProperty]
         public string PriceText
         {
@@ -146,17 +99,71 @@ namespace Peasants
                 }
                 catch { }
 
-                TextObject priceObj = new TextObject("{=PS_CardPrice}Price: {PRICE} denars", null);
+                TextObject priceObj = new TextObject("{=PS_CardPrice}-{PRICE} denars", null);
                 priceObj.SetTextVariable("PRICE", _price);
                 return priceObj.ToString();
             }
         }
 
         [DataSourceProperty]
-        public string PenaltyText => GetMarriagePenaltyText();
+        public string InfluencePenaltyText
+        {
+            get
+            {
+                try
+                {
+                    if (PeasantsBehavior.selectedHero == null) return string.Empty;
+
+                    PeasantsSettings settings = PeasantsSettings.Instance;
+                    Clan playerClan = Clan.PlayerClan;
+                    if (settings == null || playerClan == null || !settings.EnableInfluencePenalty)
+                        return string.Empty;
+
+                    int multiplier = settings.ScalePenaltyByClanTier
+                        ? PeasantsBehavior.GetClanTierPenaltyMultiplier(playerClan.Tier)
+                        : 1;
+
+                    int infLoss = settings.InfluencePenalty * multiplier;
+                    TextObject infObj = new TextObject("{=PS_CardPenaltyInf}-{INF} Influence", null);
+                    infObj.SetTextVariable("INF", infLoss);
+                    return infObj.ToString();
+                }
+                catch { return string.Empty; }
+            }
+        }
 
         [DataSourceProperty]
-        public bool HasPenalty => !string.IsNullOrEmpty(PenaltyText);
+        public string RenownPenaltyText
+        {
+            get
+            {
+                try
+                {
+                    if (PeasantsBehavior.selectedHero == null) return string.Empty;
+
+                    PeasantsSettings settings = PeasantsSettings.Instance;
+                    Clan playerClan = Clan.PlayerClan;
+                    if (settings == null || playerClan == null || !settings.EnableRenownPenalty)
+                        return string.Empty;
+
+                    int multiplier = settings.ScalePenaltyByClanTier
+                        ? PeasantsBehavior.GetClanTierPenaltyMultiplier(playerClan.Tier)
+                        : 1;
+
+                    int renownLoss = settings.RenownPenalty * multiplier;
+                    TextObject renownObj = new TextObject("{=PS_CardPenaltyRenown}-{RENOWN} Renown", null);
+                    renownObj.SetTextVariable("RENOWN", renownLoss);
+                    return renownObj.ToString();
+                }
+                catch { return string.Empty; }
+            }
+        }
+
+        [DataSourceProperty]
+        public bool HasInfluencePenalty => !string.IsNullOrEmpty(InfluencePenaltyText);
+
+        [DataSourceProperty]
+        public bool HasRenownPenalty => !string.IsNullOrEmpty(RenownPenaltyText);
 
         [DataSourceProperty]
         public bool IsAffordable
@@ -178,8 +185,6 @@ namespace Peasants
 
         [DataSourceProperty]
         public string PenaltyColor => "#FF3030FF";
-
-
 
         public CharacterCard(Hero hero)
         {

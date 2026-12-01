@@ -9,8 +9,9 @@ namespace Peasants
     public class PeasantsSettings : AttributeGlobalSettings<PeasantsSettings>
     {
         public override string Id => "PeasantsSettings";
-        public override string DisplayName => "Peasants for 1.4.7";
+        public override string DisplayName => "Peasants Reworked";
         public override string FormatType => "json";
+
 
         // ===================== Brides (Group 0) =====================
         private int _brideMinAge = 18;
